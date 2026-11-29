@@ -4,19 +4,21 @@ import { extname, resolve, sep } from "node:path";
 import { loadEnvFile } from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import {
-	createAgentSession,
-	ModelRuntime,
-	SessionManager,
-	SettingsManager,
-	type ThinkingLevel,
-} from "@earendil-works/pi-coding-agent";
+import { createAgentSession, ModelRuntime, type ThinkingLevel } from "@earendil-works/pi-coding-agent";
 import { createServer as createViteServer, type ViteDevServer } from "vite";
 import { type DashboardTable, dashboardTables } from "../../dashboard/database/dashboard-types.ts";
 import { createDatabaseServer } from "../../dashboard/database/server.ts";
 import { closeDatabase } from "./database.ts";
 import { getFaultKnowledgeHealth, listFaultKnowledgeSources, searchFaultKnowledge } from "./knowledge-index.ts";
 import { composeEffectiveModels, deleteProvider, type ProviderSummary, saveProvider } from "./model-providers.ts";
+import {
+	createAgentResourceLoader,
+	createAgentSettings,
+	createConversationSessionManager,
+	harnessStatus,
+	sessionHasMessages,
+	shutdownAgentSession,
+} from "./tools/agent-runtime.ts";
 import { createAnswerDelivery } from "./tools/answer.ts";
 import { chartToolEvent } from "./tools/chart-stream.ts";
 import { chatRunIdPattern, createChatRuns } from "./tools/chat-runs.ts";
@@ -27,10 +29,9 @@ import { enrichDeviceStates } from "./tools/device-state.ts";
 import { createEvidenceArchive } from "./tools/evidence-files.ts";
 import { handleExportHttp } from "./tools/exports.ts";
 import { handleToolHttp } from "./tools/http.ts";
-import { createIndustrialServices, createIndustrialTools } from "./tools/index.ts";
+import { createIndustrialServices, createIndustrialToolRegistry, createIndustrialTools } from "./tools/index.ts";
 import { createKnowledgeService } from "./tools/knowledge.ts";
 import { handleReportPdfHttp } from "./tools/report-pdf.ts";
-import { createIndustrialResourceLoader } from "./tools/resources.ts";
 import { preparePrivateDirectory } from "./tools/runtime-files.ts";
 import { createTextStream } from "./tools/text-stream.ts";
 import { toolTraceEvent } from "./tools/trace.ts";
@@ -47,7 +48,14 @@ await preparePrivateDirectory(toolDirectory);
 const industrial = createIndustrialServices(toolDirectory);
 const conversations = createConversationStore(toolDirectory);
 const chatRuns = createChatRuns();
-const resourceLoader = createIndustrialResourceLoader();
+const settingsManager = createAgentSettings();
+const resourceLoader = await createAgentResourceLoader({ cwd: root, settingsManager });
+const harness = harnessStatus(resourceLoader, root);
+if (harness.extensionErrors.length || harness.mcpErrors.length) {
+	console.warn(`扩展或 MCP 配置未完全加载：${[...harness.extensionErrors, ...harness.mcpErrors].join("；")}`);
+}
+// Catalog used by GET /api/tools. Session-bound extension and MCP tools are absorbed after binding.
+const toolCatalog = createIndustrialToolRegistry("real_data_01", industrial);
 const port = Number(process.env.DCMA_PORT ?? 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("DCMA_PORT 必须是有效端口。");
 let runtimePromise: Promise<ModelRuntime> | undefined;
@@ -94,6 +102,7 @@ function modelOptions(runtime: ModelRuntime): { id: string; name: string }[] {
 		}));
 }
 const activeSessions = new Set<Awaited<ReturnType<typeof createAgentSession>>["session"]>();
+const activeConversations = new Set<string>();
 let activeChatRequests = 0;
 
 // Reasoning effort per request. Medium keeps multi-step evidence selection and answer writing coherent;
@@ -126,6 +135,7 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
 }
 function validChat(value: unknown): value is {
 	requestId: string;
+	conversationId?: string;
 	model: string;
 	text: string;
 	context: string;
@@ -138,6 +148,8 @@ function validChat(value: unknown): value is {
 	return (
 		typeof body.requestId === "string" &&
 		chatRunIdPattern.test(body.requestId) &&
+		(body.conversationId === undefined ||
+			(typeof body.conversationId === "string" && chatRunIdPattern.test(body.conversationId))) &&
 		typeof body.model === "string" &&
 		body.model.length <= 300 &&
 		typeof body.text === "string" &&
@@ -301,7 +313,7 @@ async function api(request: IncomingMessage, response: ServerResponse, path: URL
 		}
 		return;
 	}
-	if (await handleToolHttp(request, response, path, industrial)) return;
+	if (await handleToolHttp(request, response, path, industrial, toolCatalog)) return;
 	if (path.pathname === "/api/model-config") {
 		await handleModelConfigHttp(request, response, path);
 		return;
@@ -314,6 +326,17 @@ async function api(request: IncomingMessage, response: ServerResponse, path: URL
 				connected: true,
 				models,
 				providers: providerSummaries,
+				harness: {
+					persistentSessions: true,
+					compaction: true,
+					retry: true,
+					parallelTools: true,
+					extensions: harness.extensions,
+					extensionErrors: harness.extensionErrors,
+					mcpServers: harness.mcpServers,
+					mcpErrors: harness.mcpErrors,
+					tools: toolCatalog.size,
+				},
 				message: models.length
 					? `DCMA Agent 已连接，${models.length} 个模型可选。`
 					: "DCMA Agent 已连接，尚无已授权模型；请在设置中配置模型 API 后使用 Agent 对话。",
@@ -366,8 +389,14 @@ async function api(request: IncomingMessage, response: ServerResponse, path: URL
 		json(response, 429, { error: "当前请求过多，请稍后重试" });
 		return;
 	}
+	const conversationId = body.conversationId ?? body.requestId;
+	if (activeConversations.has(conversationId)) {
+		json(response, 409, { error: "该会话正在生成，请等待完成后再继续提问。" });
+		return;
+	}
 	const run = chatRuns.create(body.requestId);
 	activeChatRequests++;
+	activeConversations.add(conversationId);
 	run.attach(response);
 	try {
 		const delivery = createAnswerDelivery();
@@ -377,18 +406,32 @@ async function api(request: IncomingMessage, response: ServerResponse, path: URL
 			createEvidenceArchive(toolDirectory, body.requestId),
 			delivery,
 		);
+		const sessionManager = createConversationSessionManager(toolDirectory, conversationId, root);
+		const resumed = sessionHasMessages(sessionManager);
 		const { session } = await createAgentSession({
 			cwd: root,
 			modelRuntime: runtime,
 			model,
 			thinkingLevel,
 			resourceLoader,
-			tools: industrialTools.map((tool) => tool.name),
+			// Built-in file/shell tools stay off; custom industrial tools plus extension and MCP tools
+			// stay active. No allowlist, so a newly registered extension tool is not silently excluded.
+			noTools: "builtin",
 			customTools: industrialTools,
-			sessionManager: SessionManager.inMemory(root),
-			settingsManager: SettingsManager.inMemory({ retry: { enabled: false }, compaction: { enabled: false } }),
+			sessionManager,
+			settingsManager,
 		});
 		activeSessions.add(session);
+		// Starts extension/MCP sessions and registers their tools before the first prompt. A broken
+		// extension must not block domain analysis, so record the failure and continue.
+		try {
+			await session.bindExtensions({});
+		} catch (error) {
+			console.warn(`扩展初始化失败：${error instanceof Error ? error.message : String(error)}`);
+		}
+		const activeToolNames = new Set(session.getActiveToolNames());
+		const absorbed = toolCatalog.absorbSessionTools(session.getAllTools(), activeToolNames);
+		if (absorbed.length) console.log(`本轮加载扩展/MCP工具：${absorbed.join("、")}`);
 		let failure = "";
 		let draft = "";
 		let deliveryFailures = 0;
@@ -467,9 +510,11 @@ async function api(request: IncomingMessage, response: ServerResponse, path: URL
 		});
 		try {
 			if (run.signal.aborted) return;
-			await session.prompt(
-				`当前时刻（UTC）：${new Date().toISOString()}；北京时间为UTC+08:00。\n数据模式：${body.database ? "优先查询 MySQL；需要实际数据时必须调用工具，失败不能用示例替代。仅澄清需求时无需读取数据。" : "优先分析侧栏示例或导入文件；用户明确询问数据库时仍可调用数据库工具，不能混淆数据来源。"}\n当前背景：\n${body.context}\n\n此前对话（JSON）：\n${JSON.stringify(body.history)}\n\n当前用户问题：\n${body.text}`,
-			);
+			const header = `当前时刻（UTC）：${new Date().toISOString()}；北京时间为UTC+08:00。\n数据模式：${body.database ? "优先查询 MySQL；需要实际数据时必须调用工具，失败不能用示例替代。仅澄清需求时无需读取数据。" : "优先分析侧栏示例或导入文件；用户明确询问数据库时仍可调用数据库工具，不能混淆数据来源。"}\n当前背景：\n${body.context}`;
+			// A resumed session already owns prior turns. Browser history is only a seed for
+			// conversations created before persistent sessions existed.
+			const history = resumed ? "" : `\n\n此前对话（JSON）：\n${JSON.stringify(body.history)}`;
+			await session.prompt(`${header}${history}\n\n当前用户问题：\n${body.text}`);
 			if (run.signal.aborted) return;
 			timeout.dispose();
 			const answer = delivery.finish(draft);
@@ -488,7 +533,7 @@ async function api(request: IncomingMessage, response: ServerResponse, path: URL
 			timeout.dispose();
 			unsubscribe();
 			run.signal.removeEventListener("abort", cancel);
-			session.dispose();
+			await shutdownAgentSession(session);
 			activeSessions.delete(session);
 		}
 	} catch (error) {
@@ -496,6 +541,7 @@ async function api(request: IncomingMessage, response: ServerResponse, path: URL
 		run.emit({ type: "error", message: "模型初始化失败，请检查本机模型配置。" });
 	} finally {
 		activeChatRequests--;
+		activeConversations.delete(conversationId);
 	}
 }
 
@@ -609,7 +655,7 @@ const shutdown = () => {
 	shuttingDown = true;
 	for (const session of activeSessions) {
 		void session.abort();
-		session.dispose();
+		void shutdownAgentSession(session);
 	}
 	void vite?.close();
 	void dashboardVite?.close();

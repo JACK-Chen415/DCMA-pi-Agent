@@ -128,6 +128,25 @@ test("G120 queries fall back to the S120 manual as a labeled reference", async (
 	assert.match(result.results[0]?.source_file ?? "", /S120/);
 });
 
+test("colloquial symptoms rank the relevant chapter of the named equipment", async () => {
+	const motor = await searchFaultKnowledge({ q: "这台90L-4开始干活后转速上不去，皮带也打滑，手册怎么说？", limit: 3 });
+	assert.equal(motor.results[0]?.source_id, "90l-4-manual");
+	assert.equal(motor.results[0]?.locator, "段落 84-86");
+
+	const drive = await searchFaultKnowledge({
+		q: "S120减速刹车的时候母线电压往上冲，想找说明书条目。",
+		limit: 3,
+	});
+	assert.ok(
+		drive.results.some((result) => result.source_id === "s120-fault-manual" && result.codes.includes("F30002")),
+	);
+});
+
+test("connector identifiers remain searchable alongside an equipment model", async () => {
+	const result = await searchFaultKnowledge({ q: "S120液压模块的X271接口那路供电报不对，哪一段可以查？", limit: 3 });
+	assert.ok(result.results[0]?.codes.includes("F30017"));
+});
+
 test("bundled exact lookup resolves shipped manuals and flags cross-series references", async () => {
 	const s120 = await lookupBundledFaultCode({
 		manufacturer: "西门子",

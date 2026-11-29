@@ -27,6 +27,32 @@ Agent 请求携带当前来源，`read_industrial_dashboard` 工具复用展板�
 
 “设备信息查询”默认同时回答设备资料和最近一小时概况：采样数量、最后采样时间、电机温度/直流电压/实际电流/实际转速的最新有效值及范围，以及该窗口已观察到的故障报警事件次数。统计与代码事件复用同一完整窗口，不用近期100条快照代替一小时结果。不把无故障报警解释为运行正常；缺少状态规则时明确运行状态尚无法确认。用户明确只查静态资料时不查询采样，指定其他时段时使用指定范围。
 
+### Harness 能力与配置
+
+网页 Agent 已恢复 pi SDK 的会话、上下文、扩展与 MCP 能力：
+
+| 能力 | 实现 |
+| --- | --- |
+| 持久会话 | 每个会话在 `.dcma-runtime/agent-sessions/<conversationId>/` 保存 pi JSONL；续问从磁盘恢复历史，不再依赖浏览器回传最近 8 条 |
+| 上下文压缩 | 开启 compaction，按模型窗口自动摘要；长会话和较大的工具结果不再直接挤爆上下文 |
+| 重试 | 开启 agent retry（默认 3 次、指数退避），只对可重试错误生效 |
+| 扩展 | 加载 `~/.pi/agent/extensions`、`packages/web/.pi/extensions` 以及 `DCMA_EXTENSION_PATHS` 指定的扩展文件或目录 |
+| MCP | 读取 `~/.pi/agent/mcp.json`、仓库根 `.pi/mcp.json`、`packages/web/.pi/mcp.json` 与 `DCMA_MCP_CONFIG`；MCP 工具显式声明给模型（不支持 codemode/deferred 延迟暴露） |
+| 并行工具 | 22 个工业工具不再强制串行，同一批次可并发执行；每轮调用、读取和窗口预算不变 |
+| 工具注册表 | `ToolRegistry` 统一登记工业、扩展和 MCP 工具；`GET /api/tools` 返回工具来源与 MCP 服务器 |
+
+- 没有权限层：本机单用户原型，默认放开工具权限；服务仍只监听 `127.0.0.1`，数据库只读，且不向模型提供文件、终端或联网工具。
+- MCP 工具名称为 `mcp__<server>__<tool>`。会话结束会发送 `session_shutdown` 关闭连接，下一轮重新连接；stdio 服务器首次连接可能增加数秒延迟。
+- 扩展和 MCP 工具只扩大可用工具范围，`submit_analysis` 的交付校验不变。
+
+验收命令（仓库根目录）：
+
+```bash
+node --import ./packages/coding-agent/src/experimental/source-resolver.ts --test packages/web/test/harness-upgrade.test.ts
+```
+
+覆盖工具注册表、会话续接、重试、并行执行、扩展工具和 MCP stdio 工具调用。
+
 ### 工业分析工具与后台监测
 
 网页 Agent harness 显式注册20项工具，包括数据库目录/当前采样/原始记录、设备资料、数据质量、时间窗口统计、窗口比较、连续超限、代码事件、规则状态判断、故障码查询、工业故障知识库来源与混合检索、维护知识检索、诊断证据、报告、证据绘图、告警/任务管理及结构化交付 `submit_analysis`。已有工具的名称、参数及使用案例见 [工具说明](tools/README.md)，交付规则见下一节；`GET /api/tools` 可查看实际注册的参数 Schema，无需模型授权或数据库连接。

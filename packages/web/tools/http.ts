@@ -3,7 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { chartCsv, readChart } from "./chart-files.ts";
 import { readEvidence } from "./evidence-files.ts";
 import type { IndustrialServices } from "./index.ts";
-import { createIndustrialTools } from "./index.ts";
+import { createIndustrialToolRegistry } from "./index.ts";
+import type { ToolRegistry } from "./registry.ts";
 import { readReport } from "./runtime-files.ts";
 
 function json(response: ServerResponse, status: number, data: unknown) {
@@ -21,6 +22,7 @@ export async function handleToolHttp(
 	response: ServerResponse,
 	url: URL,
 	services: IndustrialServices,
+	registry?: ToolRegistry,
 ): Promise<boolean> {
 	if (url.pathname.startsWith("/api/tools/evidence/")) {
 		if (request.method !== "GET") {
@@ -62,15 +64,10 @@ export async function handleToolHttp(
 	}
 	if (url.pathname === "/api/tools") {
 		if (request.method !== "GET") json(response, 405, { error: "仅支持 GET" });
-		else
-			json(response, 200, {
-				tools: createIndustrialTools("real_data_01", services).map(({ name, label, description, parameters }) => ({
-					name,
-					label,
-					description,
-					parameters,
-				})),
-			});
+		else {
+			const catalog = registry ?? createIndustrialToolRegistry("real_data_01", services);
+			json(response, 200, { tools: catalog.describe() });
+		}
 		return true;
 	}
 	if (url.pathname.startsWith("/api/tools/reports/")) {

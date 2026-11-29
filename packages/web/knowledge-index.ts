@@ -66,7 +66,7 @@ export const maxLimit = 20;
 const minimumSemanticScore = 0.15;
 const faultCodeInQuery = /(?:^|[^A-Za-z0-9])([FANW]\d{4,6})(?!\d)/i;
 // 型号形如 G120、CU250、YFB801-2、90L-4：字母数字混合、含连字符或以字母开头、长度 ≥3。
-const equipmentModelInQuery = /(?:^|[^\p{L}\p{N}])([\p{L}\d][\p{L}\p{N}-]{1,10})(?=[^\p{L}\p{N}]|$)/gu;
+const equipmentModelInQuery = /[a-z0-9]+(?:-[a-z0-9]+)*/g;
 // 查询点名某驱动系列（如 G120）时，语料中归属其它系列（S120/S150）的来源被排除，避免冒充适用手册。
 const incompatibleFamilies: Record<string, readonly string[]> = { g120: ["s120-fault-manual"] };
 const sourceFamilyDesignators: Record<string, readonly string[]> = { "s120-fault-manual": ["s120", "s150"] };
@@ -81,6 +81,27 @@ const symptomExpansionRules: readonly (readonly [RegExp, readonly string[]])[] =
 	[/时有时无|断断续续|卡顿|刷新中断|断连|丢包/, ["通讯", "数据丢包"]],
 	[/下不去|下发不了|修改不了|写不进去/, ["下发"]],
 	[/缺相|断相/, ["缺相"]],
+	[/(?:响|哼)[^，。；？]{0,20}(?:轴|起不来)|轴[^，。；？]{0,10}(?:不动|原地|没转)|光哼不转/, ["不启动"]],
+	[/抖|晃|震得|震动|摩擦声/, ["振动", "异响"]],
+	[/进潮|受潮|潮气|淋潮|摇表|绝缘[^，。；？]*(?:降|偏低)/, ["受潮", "绝缘电阻下降"]],
+	[/仓库|备机|闲置|长期存放|收起来/, ["设备贮存", "闲置保养"]],
+	[/不能随便|明令|禁做|禁止/, ["安全禁令"]],
+	[/地线|接地线|重新接|压动力线/, ["电气接线"]],
+	[/油脂|润滑脂|补脂|用哪种脂/, ["润滑与维护"]],
+	[/转速[^，。；？]*(?:上不去|掉速)|皮带打滑/, ["转速不足", "出力偏小"]],
+	[/画面[^，。；？]*卡|屏幕[^，。；？]*不动|下发[^，。；？]*没反应/, ["通讯异常", "数据丢包"]],
+	[/少了?一路|一根[^，。；？]*没电/, ["缺相"]],
+	[/电压[^，。；？]*(?:高低不一|一路[^，。；？]*低|不一样)|三路[^，。；？]*高低不一/, ["三相电压不平衡"]],
+	[/反方向|方向[^，。；？]*反|倒着跑/, ["反转", "相序错误"]],
+	[/限流|力矩[^，。；？]*顶到头|负载扭矩[^，。；？]*调大/, ["变频器过载", "转矩超限"]],
+	[/变频参数|极数[^，。；？]*铭牌/, ["变频参数匹配错误"]],
+	[/接触时好时坏|线[^，。；？]*压得不牢|端子[^，。；？]*松/, ["变频输出虚接", "电机侧接触不良"]],
+	[/(?:散热片|带翅片|散热器)[^，。；？]*(?:温度|热|烫)/, ["逆变器散热器过热"]],
+	[/(?:母线|直流)[^。；？]*(?:上冲|往上冲|越过上限|抬得太高|过压)/, ["直流母线过电压"]],
+	[/(?:母线|直流)[^。；？]*(?:掉下去|供不上电|欠压)|主电[^，。；？]*一闪/, ["直流母线欠压"]],
+	[/累积过载|重载[^，。；？]*一阵|长时间[^，。；？]*额定电流/, ["功率单元过载", "工作周期"]],
+	[/再上一次电|重新断一下电|重新上电/, ["组件需要重新上电"]],
+	[/碰地|输出对地|漏到外壳/, ["功率单元接地"]],
 ];
 const expandedTokenWeight = 0.5;
 // 每份 docx 的首段是标题/元数据概览（无章节标题），词法上吸引所有该文档的查询，按导航内容降权。
@@ -112,7 +133,10 @@ function tokens(value: string): string[] {
 interface QueryTerms {
 	direct: string[];
 	expanded: string[];
+	phrases: string[];
 	models: string[];
+	literalIdentifiers: string[];
+	preferredSources: Set<string>;
 	conflicts: string[];
 }
 
@@ -121,8 +145,7 @@ function inferFaultCode(query: string): string {
 }
 
 function inferEquipmentModels(query: string): string[] {
-	return [...normalize(query).matchAll(equipmentModelInQuery)]
-		.map((match) => match[1]!.toLowerCase())
+	return (normalize(query).match(equipmentModelInQuery) ?? [])
 		.filter(
 			(model) =>
 				model.length >= 3 &&
@@ -147,23 +170,20 @@ function inferFamilyConflicts(models: string[]): string[] {
 
 function queryTerms(query: string): QueryTerms {
 	const normalized = normalize(query);
-	const seen = new Set<string>();
-	const direct = tokens(query).filter((token) => (seen.has(token) ? false : (seen.add(token), true)));
-	const expanded: string[] = [];
-	const expandedSeen = new Set<string>();
-	for (const [pattern, phrases] of symptomExpansionRules) {
-		if (!pattern.test(normalized)) continue;
-		for (const phrase of phrases) {
-			for (const token of tokens(phrase)) {
-				if (!seen.has(token) && !expandedSeen.has(token)) {
-					expandedSeen.add(token);
-					expanded.push(token);
-				}
-			}
-		}
-	}
 	const models = inferEquipmentModels(query);
-	return { direct, expanded, models, conflicts: inferFamilyConflicts(models) };
+	const direct = [...new Set(tokens(query))];
+	const phrases = [...new Set(symptomExpansionRules.flatMap(([pattern, terms]) => pattern.test(normalized) ? terms : []))];
+	const expanded = [...new Set(phrases.flatMap(tokens))].filter((token) => !direct.includes(token));
+	const normalizedModels = models.map(compactIdentity);
+	const preferredSources = new Set(
+		bundledSourceAliases.filter(({ models: aliases }) => aliases.some((model) => normalizedModels.includes(model)))
+			.map(({ sourceId }) => sourceId),
+	);
+	if (/对拖|试验方案/.test(normalized)) preferredSources.add("0.75kw-1.5kw-drag-test");
+	const literalIdentifiers = [...new Set(models.filter((model) =>
+		!bundledSourceAliases.some(({ models: aliases }) => aliases.includes(compactIdentity(model))),
+	))];
+	return { direct, expanded, phrases, models, literalIdentifiers, preferredSources, conflicts: inferFamilyConflicts(models) };
 }
 
 function isRecord(value: unknown): value is FaultKnowledgeRecord {
@@ -279,6 +299,23 @@ function score(item: FaultKnowledgeRecord, query: string, lexical: LexicalContex
 	);
 }
 
+function symptomScore(item: FaultKnowledgeRecord, heading: string, lexical: LexicalContext): number {
+	const { terms, documentFrequency, totalRecords } = lexical;
+	const title = normalize(heading);
+	const body = normalize(item.text);
+	const relevance = (tokenList: string[]) => tokenList.reduce((sum, token) => {
+		const idf = Math.min(5, Math.log(1 + totalRecords / (documentFrequency.get(token) ?? 1)));
+		return sum + (title.includes(token) ? 3 * idf : body.includes(token) ? idf : 0);
+	}, 0);
+	// Keep connector and parameter identifiers as literal evidence. Only known equipment models express source affinity.
+	const direct = terms.direct.filter((token) => !terms.models.includes(token));
+	const bodyIdentifiers = terms.literalIdentifiers.length ? new Set(body.match(equipmentModelInQuery)) : undefined;
+	const identifierScore = terms.literalIdentifiers.reduce((sum, identifier) =>
+		sum + (bodyIdentifiers?.has(identifier) ? 18 : 0), 0);
+	const phraseScore = terms.phrases.reduce((sum, phrase) => sum + (title.includes(phrase) ? 18 : 0), 0);
+	return relevance(direct) + relevance(terms.expanded) * 0.85 + phraseScore + identifierScore;
+}
+
 export async function searchFaultKnowledge(options: SearchOptions = {}) {
 	const query = options.q?.trim() ?? "";
 	const requestedCode = options.code?.trim() || inferFaultCode(query);
@@ -351,12 +388,13 @@ export async function searchFaultKnowledge(options: SearchOptions = {}) {
 	});
 	const ranked = candidates
 		.map(({ item, context }) => {
-			const lexicalScore = score(item, query, lexical);
+			const lexicalScore = requestedCode ? score(item, query, lexical) : symptomScore(item, context.title, lexical);
 			const vector = queryVector ? vectorById.get(item.id) : undefined;
 			const semanticScore = vector && queryVector ? Math.max(0, cosineSimilarity(vector, queryVector)) : 0;
 			const acceptedSemanticScore = semanticScore >= minimumSemanticScore ? semanticScore : 0;
 			const overviewFactor = overviewLocatorPattern.test(item.locator) ? overviewScoreFactor : 1;
-			const combinedScore = Math.max(0, (lexicalScore + acceptedSemanticScore * 30) * overviewFactor);
+			const sourceFactor = !requestedCode && terms.preferredSources.has(item.source_id) ? 1.65 : 1;
+			const combinedScore = Math.max(0, (lexicalScore + acceptedSemanticScore * 30) * overviewFactor * sourceFactor);
 			return { item, context, lexicalScore, semanticScore: acceptedSemanticScore, combinedScore };
 		})
 		.filter((row) => !queryTokens.length || row.combinedScore > 0)

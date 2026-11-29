@@ -427,6 +427,7 @@ export function App() {
 			const databasePreferred = !offline || settings.databaseEnabled !== false;
 			await followReply(id, assistantId, controller, {
 				requestId: assistantId,
+				conversationId: id,
 				model: modelId,
 				text: text.trim(),
 				context: databasePreferred

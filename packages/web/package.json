@@ -12,7 +12,7 @@
     "preview": "node --import ../coding-agent/src/experimental/source-resolver.ts server.ts --production",
     "start": "node --import ../coding-agent/src/experimental/source-resolver.ts server.ts --production",
     "check": "tsc -p tsconfig.json && tsc -p tsconfig.server.json",
-    "test:tools": "node --import ../coding-agent/src/experimental/source-resolver.ts --test test/industrial-tools.test.ts test/tool-trace.test.ts test/tool-registry.test.ts test/telemetry.test.ts test/chart-*.test.ts test/knowledge.test.ts test/knowledge-rag.test.ts"
+    "test:tools": "node --import ../coding-agent/src/experimental/source-resolver.ts --test test/industrial-tools.test.ts test/tool-trace.test.ts test/tool-registry.test.ts test/harness-upgrade.test.ts test/telemetry.test.ts test/chart-*.test.ts test/knowledge.test.ts test/knowledge-rag.test.ts"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^1.1.0",

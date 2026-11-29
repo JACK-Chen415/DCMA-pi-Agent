@@ -40,6 +40,7 @@ import {
 import { diagnosticPreview } from "./diagnostic-preview.ts";
 import { createKnowledgeService } from "./knowledge.ts";
 import { createMonitoringService } from "./monitoring.ts";
+import { ToolRegistry } from "./registry.ts";
 import { loadIndustrialSkillBody } from "./resources.ts";
 import { createEvidenceStore, exportReport } from "./runtime-files.ts";
 import { loadMetricSummary, type MetricSummary } from "./summary.ts";
@@ -357,7 +358,6 @@ export function createIndustrialTools(
 			description,
 			promptSnippet: description,
 			parameters,
-			executionMode: "sequential",
 			async execute(_id, params, cancellation) {
 				delivery.start(name);
 				cancellation?.throwIfAborted();
@@ -921,4 +921,16 @@ export function createIndustrialTools(
 			},
 		),
 	];
+}
+
+/** Industrial tools registered through the shared registry used for catalog and session views. */
+export function createIndustrialToolRegistry(
+	selectedTable: DashboardTable,
+	services: IndustrialServices,
+	saveEvidence?: (record: EvidenceRecord) => Promise<void>,
+	delivery = createAnswerDelivery(),
+): ToolRegistry {
+	const registry = new ToolRegistry();
+	registry.registerAll(createIndustrialTools(selectedTable, services, saveEvidence, delivery), "industrial");
+	return registry;
 }
