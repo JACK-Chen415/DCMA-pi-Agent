@@ -7,6 +7,7 @@ import {
 	getFaultKnowledgeIndex,
 	lookupBundledFaultCode,
 	searchFaultKnowledge,
+	symptomExpansionTargets,
 } from "../knowledge-index.ts";
 import { buildFaultKnowledgeVectorIndex, getVectorIndexPath } from "../knowledge-vectors.ts";
 
@@ -15,7 +16,7 @@ test("private vector index path is resolved after environment configuration", ()
 	try {
 		process.env.EMBEDDING_INDEX_PATH = "../../.dcma-runtime/knowledge/vectors.json";
 		assert.ok(isAbsolute(getVectorIndexPath()));
-		assert.ok(getVectorIndexPath().endsWith("/web/.dcma-runtime/knowledge/vectors.json"));
+		assert.ok(getVectorIndexPath().replaceAll("\\", "/").endsWith("/web/.dcma-runtime/knowledge/vectors.json"));
 	} finally {
 		if (previous === undefined) delete process.env.EMBEDDING_INDEX_PATH;
 		else process.env.EMBEDDING_INDEX_PATH = previous;
@@ -145,6 +146,46 @@ test("colloquial symptoms rank the relevant chapter of the named equipment", asy
 test("connector identifiers remain searchable alongside an equipment model", async () => {
 	const result = await searchFaultKnowledge({ q: "S120液压模块的X271接口那路供电报不对，哪一段可以查？", limit: 3 });
 	assert.ok(result.results[0]?.codes.includes("F30017"));
+});
+
+test("named equipment drops the other manual's parallel chapter", async () => {
+	const named = await searchFaultKnowledge({
+		q: "南京苏玛 90L-4 用 380V 电源，查电气接线规范时该参考哪份说明书？",
+		limit: 8,
+	});
+	assert.equal(
+		named.results.some((hit) => hit.source_id === "90l-4-manual" && hit.locator === "段落 48-53"),
+		true,
+	);
+	assert.equal(
+		named.results.some(
+			(hit) => hit.source_id === "yfb801-2-manual" && hit.title.replace(/^\d+(?:\.\d+)*\s+/, "") === "电气接线规范",
+		),
+		false,
+	);
+	const dropped = named.retrieval_log.collapsed?.flatMap((entry) => entry.dropped_ids) ?? [];
+	assert.equal(
+		dropped.some((id) => id.startsWith("yfb801-2-manual:")),
+		true,
+	);
+
+	const unnamed = await searchFaultKnowledge({ q: "电气接线规范", limit: 20 });
+	assert.equal(
+		unnamed.results.some((hit) => hit.source_id === "90l-4-manual" && hit.locator === "段落 48-53"),
+		true,
+	);
+	assert.equal(
+		unnamed.results.some((hit) => hit.source_id === "yfb801-2-manual" && hit.locator === "段落 48-52"),
+		true,
+	);
+});
+
+test("symptom expansion targets occur in the bundled corpus", async () => {
+	const records = await getFaultKnowledgeIndex();
+	const corpus = records.map((record) => `${record.title}\n${record.text}`).join("\n");
+	const missing = symptomExpansionTargets().filter((phrase) => !corpus.includes(phrase));
+	// 「功率单元接地」在现有标题和正文里没有连续出现。规则这轮不改，核对结果钉住这一条。
+	assert.deepEqual(missing, ["功率单元接地"]);
 });
 
 test("bundled exact lookup resolves shipped manuals and flags cross-series references", async () => {

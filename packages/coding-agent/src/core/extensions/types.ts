@@ -1483,6 +1483,8 @@ export interface SessionBeforeForkResult {
 export interface SessionBeforeCompactResult {
 	cancel?: boolean;
 	compaction?: CompactionResult;
+	/** Appended to the default summary prompt. Does not replace it. */
+	customInstructions?: string;
 }
 
 export interface SessionBeforeTreeResult {

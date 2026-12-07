@@ -58,6 +58,8 @@ export interface FaultKnowledgeRetrievalLog {
 	family_conflict?: string[];
 	/** 兼容系列没有可用条目时，是否回退到冲突来源作为参考手册。 */
 	family_fallback?: boolean;
+	/** 点名型号时去掉的平行章节，或正文完全相同的重复条目。 */
+	collapsed?: { kept_id: string; dropped_ids: string[] }[];
 	fallback: string | null;
 }
 
@@ -104,6 +106,11 @@ const symptomExpansionRules: readonly (readonly [RegExp, readonly string[]])[] =
 	[/碰地|输出对地|漏到外壳/, ["功率单元接地"]],
 ];
 const expandedTokenWeight = 0.5;
+
+/** 扩展规则指向的手册用语。检索行为仍是命中即扩；测试用来核对这些用语是否在语料中。 */
+export function symptomExpansionTargets(): readonly string[] {
+	return [...new Set(symptomExpansionRules.flatMap(([, terms]) => terms))];
+}
 // 每份 docx 的首段是标题/元数据概览（无章节标题），词法上吸引所有该文档的查询，按导航内容降权。
 const overviewLocatorPattern = /^段落 1-\d/;
 const overviewScoreFactor = 0.35;
@@ -316,6 +323,60 @@ function symptomScore(item: FaultKnowledgeRecord, heading: string, lexical: Lexi
 	return relevance(direct) + relevance(terms.expanded) * 0.85 + phraseScore + identifierScore;
 }
 
+interface RankedKnowledgeHit {
+	item: FaultKnowledgeRecord;
+	context: { title: string; text: string };
+	combinedScore: number;
+}
+
+function chapterKey(kind: string, title: string): string {
+	const heading = title.trim().replace(/^\d+(?:\.\d+)*\s+/, "").replace(/\s+/g, "");
+	return `${kind}:${heading}`;
+}
+
+/**
+ * 点名来源时，同一章节标题只留该来源。没点名时，正文完全相同才收成一条，
+ * 避免把星形接线和三角形接线收成一段。
+ */
+function collapseParallelChapters<T extends RankedKnowledgeHit>(ranked: readonly T[], preferredSources: ReadonlySet<string>) {
+	const dropped = new Set<string>();
+	const collapsed: { kept_id: string; dropped_ids: string[] }[] = [];
+	const groups = new Map<string, T[]>();
+	for (const row of ranked) {
+		const key = chapterKey(row.item.kind, row.context.title);
+		const group = groups.get(key) ?? [];
+		group.push(row);
+		groups.set(key, group);
+	}
+	for (const group of groups.values()) {
+		if (new Set(group.map((row) => row.item.source_id)).size < 2) continue;
+		const preferred = group.filter((row) => preferredSources.has(row.item.source_id));
+		if (preferred.length) {
+			const keepIds = new Set(preferred.map((row) => row.item.id));
+			const droppedIds = group.filter((row) => !keepIds.has(row.item.id)).map((row) => row.item.id);
+			if (!droppedIds.length) continue;
+			for (const id of droppedIds) dropped.add(id);
+			const kept = preferred.reduce((best, row) => (row.combinedScore > best.combinedScore ? row : best));
+			collapsed.push({ kept_id: kept.item.id, dropped_ids: droppedIds });
+			continue;
+		}
+		const identical = new Map<string, T[]>();
+		for (const row of group) {
+			const body = row.context.text.replace(/\s+/g, "");
+			const same = identical.get(body) ?? [];
+			same.push(row);
+			identical.set(body, same);
+		}
+		for (const same of identical.values()) {
+			if (new Set(same.map((row) => row.item.source_id)).size < 2) continue;
+			const droppedIds = same.slice(1).map((row) => row.item.id);
+			for (const id of droppedIds) dropped.add(id);
+			collapsed.push({ kept_id: same[0].item.id, dropped_ids: droppedIds });
+		}
+	}
+	return { kept: ranked.filter((row) => !dropped.has(row.item.id)), collapsed };
+}
+
 export async function searchFaultKnowledge(options: SearchOptions = {}) {
 	const query = options.q?.trim() ?? "";
 	const requestedCode = options.code?.trim() || inferFaultCode(query);
@@ -386,7 +447,7 @@ export async function searchFaultKnowledge(options: SearchOptions = {}) {
 		const context = faultKnowledgeContext(records, item, requestedCode);
 		return context ? [{ item, context }] : [];
 	});
-	const ranked = candidates
+	const sorted = candidates
 		.map(({ item, context }) => {
 			const lexicalScore = requestedCode ? score(item, query, lexical) : symptomScore(item, context.title, lexical);
 			const vector = queryVector ? vectorById.get(item.id) : undefined;
@@ -398,8 +459,11 @@ export async function searchFaultKnowledge(options: SearchOptions = {}) {
 			return { item, context, lexicalScore, semanticScore: acceptedSemanticScore, combinedScore };
 		})
 		.filter((row) => !queryTokens.length || row.combinedScore > 0)
-		.sort((a, b) => b.combinedScore - a.combinedScore || (a.item.page ?? 0) - (b.item.page ?? 0))
-		.slice(0, limit);
+		.sort((a, b) => b.combinedScore - a.combinedScore || (a.item.page ?? 0) - (b.item.page ?? 0));
+	const folded = requestedCode
+		? { kept: sorted, collapsed: [] as { kept_id: string; dropped_ids: string[] }[] }
+		: collapseParallelChapters(sorted, terms.preferredSources);
+	const ranked = folded.kept.slice(0, limit);
 	const retrievalLog: FaultKnowledgeRetrievalLog = {
 		query,
 		retrieval,
@@ -412,6 +476,7 @@ export async function searchFaultKnowledge(options: SearchOptions = {}) {
 		semantic_threshold: minimumSemanticScore,
 		...(terms.conflicts.length ? { family_conflict: terms.conflicts } : {}),
 		...(referenceOnly ? { family_fallback: true } : {}),
+		...(folded.collapsed.length ? { collapsed: folded.collapsed } : {}),
 		fallback: retrievalNotice ?? null,
 	};
 	const referenceNotice = referenceOnly

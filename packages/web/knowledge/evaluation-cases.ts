@@ -71,4 +71,19 @@ export const knowledgeEvaluationCases: KnowledgeEvaluationCase[] = [
 		expected: [{ source: motor90l, locator: "段落 48-53" }],
 		incompatibleSource: yfb,
 	},
+	{
+		id: "wiring-either-manual",
+		kind: "applicability",
+		query: "电机说明书里的电气接线规范写了什么？",
+		expected: [
+			{ source: motor90l, locator: "段落 48-53" },
+			{ source: yfb, locator: "段落 48-52" },
+		],
+	},
+	{
+		id: "90l-low-speed-paraphrase",
+		kind: "symptom",
+		query: "90L-4 带着负载干活，转速上不去，还觉得出力不够，说明书怎么解释？",
+		expected: [{ source: motor90l, locator: "段落 84-86" }],
+	},
 ];

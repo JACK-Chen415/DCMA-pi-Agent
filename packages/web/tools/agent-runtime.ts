@@ -12,6 +12,7 @@ import {
 	SettingsManager,
 	type Skill,
 } from "@earendil-works/pi-coding-agent";
+import { createDcmaCompactionExtension } from "./compaction-focus.ts";
 import { industrialSystemPrompt } from "./prompt.ts";
 import { industrialSkillInstructions, loadIndustrialSkills } from "./resources.ts";
 
@@ -103,7 +104,10 @@ export async function createAgentResourceLoader(options: AgentRuntimeOptions): P
 		settingsManager,
 		additionalExtensionPaths: extensionPaths(),
 		noContextFiles: true,
-		extensionFactories: [createMcpExtension({ loadConfig: () => loadDcmaMcpConfig(options.cwd) })],
+		extensionFactories: [
+			createMcpExtension({ loadConfig: () => loadDcmaMcpConfig(options.cwd) }),
+			createDcmaCompactionExtension(),
+		],
 		skillsOverride: (base) => ({ skills, diagnostics: base.diagnostics }),
 		systemPromptOverride: () => industrialSystemPrompt,
 		appendSystemPromptOverride: (base) => [industrialSkillInstructions(skills), ...base],

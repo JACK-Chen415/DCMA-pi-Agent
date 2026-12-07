@@ -13,6 +13,7 @@ import {
 	createAgentSettings,
 	createConversationSessionManager,
 } from "../tools/agent-runtime.ts";
+import { createDcmaCompactionExtension } from "../tools/compaction-focus.ts";
 import { createIndustrialServices, createIndustrialTools } from "../tools/index.ts";
 import { ToolRegistry } from "../tools/registry.ts";
 
@@ -278,6 +279,67 @@ rl.on("line", (line) => {
 			if (previous === undefined) delete process.env.DCMA_MCP_CONFIG;
 			else process.env.DCMA_MCP_CONFIG = previous;
 			await rm(directory, { recursive: true, force: true });
+		}
+	});
+
+	await t.test("auto compaction sends the DCMA diagnostic focus", async () => {
+		let summaryPrompt = "";
+		const harness = await createHarness({
+			models: [{ id: "faux-1", contextWindow: 4000 }],
+			settings: {
+				retry: { enabled: false },
+				compaction: { enabled: true, reserveTokens: 2000, keepRecentTokens: 150 },
+			},
+			extensionFactories: [createDcmaCompactionExtension()],
+		});
+		try {
+			const model = harness.session.model;
+			assert.ok(model);
+			for (const label of ["old", "recent"]) {
+				harness.sessionManager.appendMessage({
+					role: "user",
+					content: [{ type: "text", text: label.padEnd(400, "x") }],
+					timestamp: Date.now() - 2000,
+				});
+				const assistant = fauxAssistantMessage(label.padEnd(400, "y"), { timestamp: Date.now() - 1000 });
+				harness.sessionManager.appendMessage({
+					...assistant,
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					usage: { ...assistant.usage, input: 2500, totalTokens: 2500 },
+				});
+			}
+			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.setResponses([
+				(context) => {
+					summaryPrompt = context.messages
+						.map((message) =>
+							typeof message.content === "string"
+								? message.content
+								: message.content.map((part) => ("text" in part ? part.text : "")).join(""),
+						)
+						.join("\n");
+					return fauxAssistantMessage("诊断摘要已保留");
+				},
+				fauxAssistantMessage("继续完成"),
+			]);
+			await harness.session.prompt("继续看这个窗口。");
+			assert.match(summaryPrompt, /Additional focus:/);
+			assert.match(summaryPrompt, /时间窗/);
+			assert.match(summaryPrompt, /evidenceId/);
+			const ended = harness.eventsOfType("compaction_end");
+			assert.equal(ended.length, 1);
+			assert.equal(ended[0]?.aborted, false);
+			assert.equal(ended[0]?.result?.summary, "诊断摘要已保留");
+			assert.equal(
+				harness.sessionManager
+					.getEntries()
+					.some((entry) => entry.type === "compaction" && entry.summary === "诊断摘要已保留"),
+				true,
+			);
+		} finally {
+			harness.cleanup();
 		}
 	});
 });
