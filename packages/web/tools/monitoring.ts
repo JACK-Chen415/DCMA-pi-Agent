@@ -13,6 +13,7 @@ interface Task {
 	createdAt: string;
 	updatedAt: string;
 	lastCheckedAt: string | null;
+	lastRecoveryAt?: string;
 	lastState: "alert" | "normal" | "unknown" | null;
 	lastError: string | null;
 }
@@ -183,6 +184,7 @@ function storeFrom(value: unknown): Store {
 			!iso(task.createdAt) ||
 			!iso(task.updatedAt) ||
 			(task.lastCheckedAt !== null && !iso(task.lastCheckedAt)) ||
+			(task.lastRecoveryAt !== undefined && !iso(task.lastRecoveryAt)) ||
 			![null, "alert", "normal", "unknown"].includes(task.lastState as string | null) ||
 			(task.lastError !== null && task.lastError !== "监测数据暂不可用。")
 		)
@@ -195,6 +197,7 @@ function storeFrom(value: unknown): Store {
 			createdAt: task.createdAt,
 			updatedAt: task.updatedAt,
 			lastCheckedAt: task.lastCheckedAt,
+			...(task.lastRecoveryAt === undefined ? {} : { lastRecoveryAt: task.lastRecoveryAt }),
 			lastState: task.lastState,
 			lastError: task.lastError,
 		} as Task;
@@ -352,7 +355,34 @@ export function createMonitoringService(
 
 	function record(next: Store, task: Task, observation: MonitorObservation, now: string): void {
 		const evidence = evidenceFrom(observation.evidence);
-		const active = next.alerts.find((entry) => entry.taskId === task.id && entry.state === "active");
+		let active = next.alerts.find((entry) => entry.taskId === task.id && entry.state === "active");
+		// Replay closed intervals in sample order, independently of the latest reading.
+		for (const event of observation.recoveries ?? []) {
+			if (task.lastRecoveryAt && event.endedAt <= task.lastRecoveryAt) continue;
+			task.lastRecoveryAt = event.endedAt;
+			const latest = active?.evidence.latest;
+			const activeAt = object(latest) && typeof latest.at === "string" ? latest.at : active?.createdAt;
+			if (active && activeAt && event.endedAt > activeAt) {
+				active.state = "recovered";
+				active.updatedAt = now;
+				active.recoveredAt = event.endedAt;
+				active.closedReason = "condition_recovered";
+				active.recoveryEvidence = evidenceFrom(event);
+				active = undefined;
+			} else if (event.observedDurationSeconds >= task.spec.rule.minDurationSeconds) {
+				next.alerts.push({
+					id: randomUUID(),
+					taskId: task.id,
+					state: "recovered",
+					createdAt: event.startedAt,
+					updatedAt: now,
+					recoveredAt: event.endedAt,
+					closedReason: "condition_recovered",
+					evidence: evidenceFrom({ table: task.spec.table, ...event }),
+					ruleSnapshot: structuredClone(task.spec),
+				});
+			}
+		}
 		if (observation.state === "alert") {
 			if (active) active.updatedAt = now;
 			else
@@ -552,6 +582,7 @@ export function createMonitoringService(
 							alert.ruleSnapshot ??= structuredClone(task.spec);
 						}
 						task.spec = specFrom(input.spec);
+						delete task.lastRecoveryAt;
 						task.lastState = null;
 						task.lastCheckedAt = null;
 						task.lastError = null;

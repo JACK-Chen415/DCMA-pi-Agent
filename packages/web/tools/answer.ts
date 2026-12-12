@@ -13,6 +13,7 @@ const claimKinds = [
 	"trend",
 	"events",
 	"event_pattern",
+	"alert_history",
 	"condition_count",
 	"threshold",
 	"continuity",
@@ -60,6 +61,7 @@ interface AnalysisPlan {
 type Claim = AnalysisPlan["claims"][number];
 type Data = Record<string, unknown>;
 const analysisTools = new Set([
+	"get_alert_history",
 	"summarize_metrics",
 	"get_code_events",
 	"compare_metric_windows",
@@ -70,7 +72,10 @@ const analysisTools = new Set([
 	"read_industrial_dashboard",
 	"read_industrial_rows",
 ]);
+const knowledgeTools = new Set(["search_fault_knowledge", "lookup_fault_code", "search_maintenance_knowledge"]);
 const fallbackKinds: Partial<Record<string, Claim["kind"]>> = {
+	get_alert_history: "alert_history",
+	search_maintenance_knowledge: "manual",
 	summarize_metrics: "metric_summary",
 	get_code_events: "events",
 	check_data_quality: "continuity",
@@ -94,27 +99,24 @@ const narrativeLabels = {
 const narrativeKinds = new Set<string>(Object.keys(narrativeLabels));
 const narrativeEvidenceTools = new Set<string>([
 	...analysisTools,
-	"search_fault_knowledge",
-	"lookup_fault_code",
+	...knowledgeTools,
 	"get_device_profile",
 	"list_fault_knowledge_sources",
 ]);
 const absoluteHealthClaim = /^(?:设备|电机|系统|机组)?(?:运行)?(?:正常|健康|无异常)|^一切正常/;
 
-function hasRunningState(records: EvidenceRecord[]): boolean {
-	return records.some((record) => {
-		const result = record.result as Data | null;
-		if (!result || typeof result !== "object") return false;
-		if (record.tool === "assess_device_state") return result.currentState === "running";
-		if (record.tool === "build_diagnostic_evidence") {
-			const state = result.state as Data | undefined;
-			return Boolean(state && state.currentState === "running");
-		}
-		return false;
-	});
+function hasRunningState(record: EvidenceRecord): boolean {
+	const result = record.result as Data | null;
+	if (!result || typeof result !== "object") return false;
+	if (record.tool === "assess_device_state") return result.currentState === "running";
+	if (record.tool === "build_diagnostic_evidence") {
+		const state = result.state as Data | undefined;
+		return Boolean(state && state.currentState === "running");
+	}
+	return false;
 }
 
-function narrativeText(claim: Claim, records: EvidenceRecord[]): string {
+function narrativeText(claim: Claim, record: EvidenceRecord): string {
 	const raw = claim.text?.trim() ?? "";
 	if (!raw)
 		throw new ToolInputError(`${narrativeLabels[claim.kind as keyof typeof narrativeLabels]}结论必须提供text。`);
@@ -127,8 +129,8 @@ function narrativeText(claim: Claim, records: EvidenceRecord[]): string {
 		);
 	if (
 		["conclusion", "process", "hypothesis"].includes(claim.kind) &&
-		(absoluteHealthClaim.test(raw) || /运行状态|正在运行|持续运行|处于运行/.test(raw)) &&
-		!hasRunningState(records)
+		(absoluteHealthClaim.test(raw) || /运行状态|正在运行|持续运行|处于运行|运行正常|正常运行|运行中/.test(raw)) &&
+		!hasRunningState(record)
 	)
 		throw new ToolInputError(
 			"尚无状态评估证据，不能写设备正常或处于运行状态；请引用assess_device_state或综合证据包的state结论，或只描述观测到的迹象。",
@@ -183,6 +185,11 @@ function manualText(record: EvidenceRecord, item: Data): string {
 		record.tool === "search_fault_knowledge"
 			? { title: item.source_file, locator: item.locator }
 			: object(item.source);
+	if (!source.title || !source.locator) throw new ToolInputError("资料缺少出处或定位。");
+	if (record.tool === "search_maintenance_knowledge") {
+		if (typeof item.excerpt !== "string" || !item.excerpt.trim()) throw new ToolInputError("未取得维修资料摘录。");
+		return `本机资料《${text(source.title)}》${text(source.locator)}（未经现场核实）\n\n> ${text(item.excerpt)}`;
+	}
 	const citation = `依据《${text(source.title)}》${text(source.locator)}，${text(item.title ?? `${item.code}：${item.meaning}`)}。${item.context_complete === false ? "该条目未完整取得。" : ""}${
 		item.applicability === "reference_only" ? "该条目来自其它设备系列，仅作参考，现场适用性未确认。" : ""
 	}`;
@@ -247,9 +254,11 @@ export function renderAnalysis(value: unknown, records: EvidenceRecord[]): strin
 	};
 	const scopeOf = (data: Data): Data | undefined =>
 		typeof data.table === "string" && typeof data.from === "string" && typeof data.to === "string" ? data : undefined;
+	let citedTable: string | undefined;
 	const assertTable = (table: string) => {
-		for (const scope of scopes.values())
-			if (scope.table !== table) throw new ToolInputError("所选结论混用了设备；请分别引用同一设备的证据。");
+		if (citedTable && citedTable !== table)
+			throw new ToolInputError("所选结论混用了设备；请分别引用同一设备的证据。");
+		citedTable = table;
 	};
 	const recordScope = (data: Data) => {
 		const scope = scopeOf(data);
@@ -261,13 +270,27 @@ export function renderAnalysis(value: unknown, records: EvidenceRecord[]): strin
 	for (const claim of plan.claims) {
 		const record = byId.get(claim.evidenceId);
 		if (!record) throw new ToolInputError("证据不存在或不属于本轮请求。");
+		const result = object(record.result);
+		const source =
+			record.tool === "build_diagnostic_evidence"
+				? object(result.statistics)
+				: record.tool === "compare_metric_windows"
+					? object(result.a)
+					: result;
+		const table = typeof source.table === "object" && source.table ? object(source.table).name : source.table;
+		if (typeof table === "string") assertTable(table);
 		if (narrativeKinds.has(claim.kind)) {
+			if (
+				knowledgeTools.has(record.tool) &&
+				!plan.claims.some((item) => item.kind === "manual" && item.evidenceId === record.id)
+			)
+				throw new ToolInputError("资料结论须同时提交同一证据的manual条目及出处。");
 			if (!narrativeEvidenceTools.has(record.tool))
 				throw new ToolInputError("结论、过程、原因和建议必须引用本轮的数据或资料证据。");
 			narrativeSections.push({
 				kind: claim.kind,
 				title: narrativeLabels[claim.kind as keyof typeof narrativeLabels],
-				body: narrativeText(claim, records),
+				body: narrativeText(claim, record),
 			});
 			continue;
 		}
@@ -304,7 +327,7 @@ export function renderAnalysis(value: unknown, records: EvidenceRecord[]): strin
 				const condition = object(data.condition);
 				const metric = selectedMetrics(data, { ...claim, metric: condition.metric as Claim["metric"] })[0];
 				if (!["gt", "lt"].includes(String(condition.operator))) throw new ToolInputError("条件计数运算无效。");
-				body = `${label(metric)}严格${condition.operator === "gt" ? "大于" : "小于"}${format(condition.threshold)}的采样点为${format(condition.matched)}个，有效${format(condition.valid)}个、缺失${format(condition.missing)}个；采样点数不等于连续事件次数。`;
+				body = `${label(metric)}严格${condition.operator === "gt" ? "大于" : "小于"}${formatWithUnit(metric, number(condition.threshold))}的采样点为${format(condition.matched)}个，有效${format(condition.valid)}个、缺失${format(condition.missing)}个；采样点数不等于连续事件次数。`;
 				title = "条件统计";
 			} else {
 				let metrics = selectedMetrics(data, claim);
@@ -371,13 +394,39 @@ export function renderAnalysis(value: unknown, records: EvidenceRecord[]): strin
 						)
 						.join("；")}。`;
 			}
-			const hasState = records.some(
-				(entry) =>
-					entry.tool === "assess_device_state" ||
-					entry.tool === "analyze_threshold_events" ||
-					(entry.tool === "build_diagnostic_evidence" && Boolean((entry.result as Data).state)),
-			);
+			const hasState = plan.claims.some((item) => {
+				if (item.kind !== "state") return false;
+				const entry = byId.get(item.evidenceId);
+				const raw = entry?.result as Data | undefined;
+				const state = entry?.tool === "build_diagnostic_evidence" ? (raw?.state as Data | undefined) : raw;
+				return state && state.table === data.table && state.from === data.from && state.to === data.to;
+			});
 			if (!hasState) limits.add("以上为观测值，未按规则判定设备状态。");
+		} else if (claim.kind === "alert_history") {
+			if (record.tool !== "get_alert_history") throw new ToolInputError("告警历史只能引用后台告警记录。");
+			const filter = object(record.input);
+			const names: Record<string, string> = {
+				active: "活动",
+				recovered: "已恢复",
+				unknown: "数据未知",
+				all: "全部",
+			};
+			const entries = list(data.alerts);
+			title = "后台告警记录";
+			body = `${filter.taskId ? "指定任务" : "全部任务"}中，${names[String(filter.state ?? "all")]}记录共${format(data.total)}条。`;
+			if (entries.length)
+				body +=
+					"\n\n" +
+					entries
+						.slice(0, 10)
+						.map(
+							(entry) =>
+								`- ${time(entry.createdAt)} · ${entry.closedReason === "rule_changed" ? "规则修改后关闭" : names[String(entry.state)]}${entry.recoveredAt ? ` · ${time(entry.recoveredAt)}` : ""}`,
+						)
+						.join("\n");
+			if (number(data.total) > 10) limits.add("明细仅显示最近十条。");
+			if (data.droppedAlerts) limits.add("本地历史有旧记录被清理，仅统计保留的记录。");
+			if (data.serviceError) limits.add(text(data.serviceError));
 		} else if (claim.kind === "events" || claim.kind === "event_pattern") {
 			allow("get_code_events");
 			recordScope(data);
@@ -430,7 +479,7 @@ export function renderAnalysis(value: unknown, records: EvidenceRecord[]): strin
 			}
 			limits.add("事件跨度不等于停机时长；零事件不等于设备健康。");
 		} else if (claim.kind === "manual") {
-			allow("search_fault_knowledge", "lookup_fault_code");
+			if (!knowledgeTools.has(record.tool)) throw new ToolInputError("该证据不能支持manual结论。");
 			const items = list(record.tool === "search_fault_knowledge" ? data.results : data.matches).filter(
 				(item) => !claim.itemId || item.id === claim.itemId,
 			);
@@ -477,7 +526,8 @@ export function renderAnalysis(value: unknown, records: EvidenceRecord[]): strin
 						throw new ToolInputError("对比测点或单位不一致，不能交付差值。");
 					if (entry.meanA === null || entry.meanB === null)
 						return `${label(first)}至少一个时段没有有效值，不能计算均值差。`;
-					return `${label(first)}均值由${format(entry.meanA)}变为${format(entry.meanB)}，B减A为${format(entry.meanDelta)}；差异不证明原因。`;
+					const unit = first.unit ? text(first.unit) : "";
+					return `${label(first)}均值由${format(entry.meanA)}${unit}变为${format(entry.meanB)}${unit}，B减A为${format(entry.meanDelta)}${unit}${unit ? "" : "（单位未取得）"}；差异不证明原因。`;
 				})
 				.join(" ");
 			body = `A时段：北京时间${time(a.from)}至${time(a.to)}；B时段：北京时间${time(b.from)}至${time(b.to)}。${differences}`;
@@ -633,7 +683,7 @@ export function createAnswerDelivery() {
 			return attempts >= 3;
 		},
 		start(tool: string) {
-			if (analysisTools.has(tool) || tool === "submit_analysis") required = true;
+			if (analysisTools.has(tool) || knowledgeTools.has(tool) || tool === "submit_analysis") required = true;
 		},
 		record(record: EvidenceRecord) {
 			if (record.tool === "submit_analysis") {

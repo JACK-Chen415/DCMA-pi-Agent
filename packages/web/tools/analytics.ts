@@ -351,7 +351,11 @@ interface ThresholdEvent {
 	qualified: boolean;
 }
 
-export function analyzeThresholdEvents(window: AnalysisWindow, rule: ThresholdRule) {
+export function analyzeThresholdEvents(
+	window: AnalysisWindow,
+	rule: ThresholdRule,
+	onRecovery?: (event: ThresholdEvent & { endedAt: string }) => void,
+) {
 	validateRule(rule);
 	if (!window.availableFields.includes(rule.metric)) throw new ToolInputError("当前来源不存在所请求的数值字段。");
 	if (rule.operator !== "gt" && rule.operator !== "lt") throw new ToolInputError("阈值运算符必须是gt或lt。");
@@ -382,6 +386,8 @@ export function analyzeThresholdEvents(window: AnalysisWindow, rule: ThresholdRu
 			qualifiedCount++;
 			qualifiedDurationSeconds += active.observedDurationSeconds;
 		}
+		// Monitoring needs every recovery, even when the display preview drops older events.
+		if (reason === "recovered" && endedAt) onRecovery?.({ ...active, endedAt });
 		events.push(active);
 		if (events.length > 50) events.shift();
 		active = null;

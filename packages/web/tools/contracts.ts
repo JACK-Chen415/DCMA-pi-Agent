@@ -49,6 +49,7 @@ export interface MonitoringSpec {
 }
 
 export interface MonitorObservation {
+	recoveries?: { startedAt: string; lastSeenAt: string; endedAt: string; observedDurationSeconds: number }[];
 	state: "alert" | "normal" | "unknown";
 	evidence: Record<string, unknown>;
 }

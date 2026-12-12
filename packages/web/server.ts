@@ -48,9 +48,7 @@ await preparePrivateDirectory(toolDirectory);
 const industrial = createIndustrialServices(toolDirectory);
 const conversations = createConversationStore(toolDirectory);
 const chatRuns = createChatRuns();
-const settingsManager = createAgentSettings();
-const resourceLoader = await createAgentResourceLoader({ cwd: root, settingsManager });
-const harness = harnessStatus(resourceLoader, root);
+const harness = harnessStatus(await createAgentResourceLoader({ cwd: root }), root);
 if (harness.extensionErrors.length || harness.mcpErrors.length) {
 	console.warn(`扩展或 MCP 配置未完全加载：${[...harness.extensionErrors, ...harness.mcpErrors].join("；")}`);
 }
@@ -408,6 +406,9 @@ async function api(request: IncomingMessage, response: ServerResponse, path: URL
 		);
 		const sessionManager = createConversationSessionManager(toolDirectory, conversationId, root);
 		const resumed = sessionHasMessages(sessionManager);
+		// Binding a session replaces the loader's extension context. Never share it across concurrent chats.
+		const settingsManager = createAgentSettings();
+		const resourceLoader = await createAgentResourceLoader({ cwd: root, settingsManager });
 		const { session } = await createAgentSession({
 			cwd: root,
 			modelRuntime: runtime,

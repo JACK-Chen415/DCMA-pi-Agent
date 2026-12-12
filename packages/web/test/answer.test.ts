@@ -271,7 +271,7 @@ test("computed thresholds, condition counts, trends, state rules and unit-consis
 		},
 		[summaryRecord, profile, threshold],
 	);
-	assert.match(output, /大于50的采样点为2个/);
+	assert.match(output, /大于50℃的采样点为2个/);
 	assert.match(output, /每0.3333分钟汇总均值/);
 	assert.match(output, /确认1次满足条件的事件/);
 	const badProfile = {
@@ -291,7 +291,7 @@ test("computed thresholds, condition counts, trends, state rules and unit-consis
 	const compared = store.add("compare_metric_windows", {}, comparison);
 	assert.match(
 		renderAnalysis({ format: "brief", claims: [{ kind: "comparison", evidenceId: compared.id }] }, [compared]),
-		/均值由0变为2，B减A为2/,
+		/均值由0变为2，B减A为2.*单位未取得/,
 	);
 	for (const row of window.records) row.raw.speed_actual = 100;
 	window.availableFields.push("speed_actual");
