@@ -2,6 +2,7 @@ import { Type } from "typebox";
 import { Check } from "typebox/value";
 import { fieldLabels, type NumericField, numericFields } from "../../../dashboard/database/dashboard-types.ts";
 import type { EvidenceRecord } from "../interaction-contracts.ts";
+import { g120Reference, g120SourceId } from "../knowledge/g120.ts";
 import { ToolInputError } from "./contracts.ts";
 
 const claimKinds = [
@@ -24,6 +25,7 @@ const claimKinds = [
 	"stability_ranking",
 	"relative_level",
 	"event_alignment",
+	"metric_relationships",
 ] as const;
 export const analysisPlanSchema = Type.Object(
 	{
@@ -64,6 +66,8 @@ const analysisTools = new Set([
 	"get_alert_history",
 	"summarize_metrics",
 	"get_code_events",
+	"align_event_metrics",
+	"analyze_metric_relationships",
 	"compare_metric_windows",
 	"check_data_quality",
 	"analyze_threshold_events",
@@ -78,6 +82,8 @@ const fallbackKinds: Partial<Record<string, Claim["kind"]>> = {
 	search_maintenance_knowledge: "manual",
 	summarize_metrics: "metric_summary",
 	get_code_events: "events",
+	align_event_metrics: "event_alignment",
+	analyze_metric_relationships: "metric_relationships",
 	check_data_quality: "continuity",
 	analyze_threshold_events: "threshold",
 	compare_metric_windows: "comparison",
@@ -122,7 +128,15 @@ function narrativeText(claim: Claim, record: EvidenceRecord): string {
 		throw new ToolInputError(`${narrativeLabels[claim.kind as keyof typeof narrativeLabels]}结论必须提供text。`);
 	if (raw.length > 600) throw new ToolInputError("分析文字过长，请控制在600字以内。");
 	// 设备、代码和场景标识（F07900、g120_sim_v1、CU250）允许出现；纯数值、时刻和持续时间仍由数据结论生成。
-	const withoutIdentifiers = raw.replace(/(?=[A-Za-z_-]*\d)[A-Za-z_][A-Za-z0-9_-]*/g, " ");
+	if (
+		(claim.kind === "conclusion" || claim.kind === "process") &&
+		["get_code_events", "summarize_metrics", "build_diagnostic_evidence"].includes(record.tool) &&
+		/封锁输出|输出已封锁|驱动已跳闸|驱动器已跳闸/.test(raw)
+	)
+		throw new ToolInputError("测量值无法证明驱动的保护动作，请只描述已观察到的变化。");
+	const withoutIdentifiers = raw
+		.replace(/\br0052\.(?:1[0-5]|[0-9])(?!\d)/gi, " ")
+		.replace(/(?=[A-Za-z_-]*\d)[A-Za-z_][A-Za-z0-9_-]*/g, " ");
 	if (/\d/.test(withoutIdentifiers))
 		throw new ToolInputError(
 			"结论、过程、原因和建议只写定性文字，不写具体数值、时刻或持续时间；数值与时间由metric_summary、events、threshold等结论类型生成。",
@@ -191,7 +205,11 @@ function manualText(record: EvidenceRecord, item: Data): string {
 		return `本机资料《${text(source.title)}》${text(source.locator)}（未经现场核实）\n\n> ${text(item.excerpt)}`;
 	}
 	const citation = `依据《${text(source.title)}》${text(source.locator)}，${text(item.title ?? `${item.code}：${item.meaning}`)}。${item.context_complete === false ? "该条目未完整取得。" : ""}${
-		item.applicability === "reference_only" ? "该条目来自其它设备系列，仅作参考，现场适用性未确认。" : ""
+		item.applicability === "reference_only"
+			? (item.sourceId === g120SourceId || item.source_id === g120SourceId)
+				? ""
+				: "该条目来自其它设备系列，仅作参考，现场适用性未确认。"
+			: ""
 	}`;
 	if (
 		record.tool !== "search_fault_knowledge" ||
@@ -237,8 +255,14 @@ export function renderAnalysis(value: unknown, records: EvidenceRecord[]): strin
 	const citedManuals = new Set<string>();
 	const citeManual = (record: EvidenceRecord, item: Data) => {
 		const citation = manualText(record, item);
-		if (citedManuals.has(citation)) return "";
-		citedManuals.add(citation);
+		if (
+			(item.sourceId === g120SourceId || item.source_id === g120SourceId) &&
+			item.applicability === "reference_only"
+		)
+			limits.add(g120Reference);
+		const key = item.source_id === g120SourceId || item.sourceId === g120SourceId ? String(item.id) : citation;
+		if (citedManuals.has(key)) return "";
+		citedManuals.add(key);
 		return citation;
 	};
 	const manualLimit = "手册释义须核对现场型号、驱动对象与版本；涉及参数修改时按现场规程执行。";
@@ -280,11 +304,23 @@ export function renderAnalysis(value: unknown, records: EvidenceRecord[]): strin
 		const table = typeof source.table === "object" && source.table ? object(source.table).name : source.table;
 		if (typeof table === "string") assertTable(table);
 		if (narrativeKinds.has(claim.kind)) {
+			const required = fallbackKinds[record.tool];
+			if (
+				(required === "event_alignment" || required === "metric_relationships") &&
+				!plan.claims.some((item) => item.kind === required && item.evidenceId === record.id)
+			)
+				throw new ToolInputError(`请一并提交对应的${required}计算结果。`);
 			if (
 				knowledgeTools.has(record.tool) &&
 				!plan.claims.some((item) => item.kind === "manual" && item.evidenceId === record.id)
 			)
 				throw new ToolInputError("资料结论须同时提交同一证据的manual条目及出处。");
+			// Derive ordering and changes from measurements. Zero readings alone cannot establish a drive action.
+			if (
+				(required === "metric_relationships" || required === "event_alignment") &&
+				(claim.kind === "conclusion" || claim.kind === "process")
+			)
+				continue;
 			if (!narrativeEvidenceTools.has(record.tool))
 				throw new ToolInputError("结论、过程、原因和建议必须引用本轮的数据或资料证据。");
 			narrativeSections.push({
@@ -299,7 +335,9 @@ export function renderAnalysis(value: unknown, records: EvidenceRecord[]): strin
 			throw new ToolInputError("尚无适用的统一比较方法及计算结果，不能交付稳定性排名；请改为各指标自身范围。");
 		if (claim.kind === "relative_level")
 			throw new ToolInputError("均值和范围不能证明偏高或偏低；请引用已计算的threshold或condition_count结论。");
-		if (claim.kind === "event_alignment")
+		if (claim.kind === "metric_relationships" && record.tool !== "analyze_metric_relationships")
+			throw new ToolInputError("指标相关和离群结论须引用对应计算结果。");
+		if (claim.kind === "event_alignment" && record.tool !== "align_event_metrics")
 			throw new ToolInputError("尚无报警区间对齐分析结果，不能判断报警期间指标是否偏离。");
 		if (record.tool === "build_diagnostic_evidence") {
 			const part =
@@ -402,6 +440,96 @@ export function renderAnalysis(value: unknown, records: EvidenceRecord[]): strin
 				return state && state.table === data.table && state.from === data.from && state.to === data.to;
 			});
 			if (!hasState) limits.add("以上为观测值，未按规则判定设备状态。");
+		} else if (claim.kind === "event_alignment" || claim.kind === "metric_relationships") {
+			recordScope(data);
+			const exclusions = object(data.exclusions);
+			if (exclusions.invalidTimesInSource)
+				limits.add(`数据源另有${format(exclusions.invalidTimesInSource)}条时间无效记录，无法判断是否属于本窗口。`);
+			if (exclusions.duplicateRows || exclusions.invalidTimes)
+				limits.add(
+					`排除重复时间戳记录${format(exclusions.duplicateRows)}条，无效时间记录${format(exclusions.invalidTimes)}条。`,
+				);
+			if (claim.kind === "event_alignment") {
+				title = "最近一次匹配事件的指标对比";
+				if (
+					(claim.code &&
+						claim.code.trim().toUpperCase() !== (data.event ? object(data.event).code : data.requestedCode)) ||
+					(claim.field && claim.field !== (data.event ? object(data.event).field : data.requestedField))
+				)
+					throw new ToolInputError("所选事件与对齐结果不一致。");
+				if (!data.event) body = (data.requestedCode ? `${text(data.requestedCode)} ` : "") + text(data.notice);
+				else {
+					const event = object(data.event);
+					const metrics = selectedMetrics(data, claim);
+					const changes = metrics.map((m) => {
+						const before = object(m.before).mean;
+						const during = object(m.during).mean;
+						if (before === null || during === null) return `${label(m)}缺少可比读数`;
+						const diff = number(during) - number(before);
+						return `${label(m)}均值${diff === 0 ? "不变" : diff > 0 ? "上升" : "下降"}`;
+					});
+					const cell = (m: Data, phase: string) => {
+						const part = object(m[phase]);
+						return part.mean === null
+							? "无有效值"
+							: `${formatWithUnit(m, number(part.mean))}（${format(part.count)}点）`;
+					};
+					body =
+						`${event.field === "alarm_code" ? "报警" : "故障"} ${text(event.code)}，北京时间 ${time(event.startedAt)} 起观测到，${event.endedAt ? `至 ${time(event.endedAt)} 代码变化或清零` : "窗口内未见结束"}。与事件前相比，事件期间${changes.join("，")}。下表列出均值和有效点数。\n\n| 指标 | 前 ${format(data.contextSeconds)} 秒 | 期间 | 后 ${format(data.contextSeconds)} 秒 |\n|---|---|---|---|\n` +
+						metrics
+							.map(
+								(m) =>
+									`| ${label(m)} | ${cell(m, "before")} | ${cell(m, "during")} | ${event.endedAt ? cell(m, "after") : "未见结束"} |`,
+							)
+							.join("\n");
+					if (event.startUncertain) limits.add("事件实际起点不确定。");
+					if (data.clipped) limits.add("前后对比时段受查询窗口限制。");
+					limits.add("只比较已采到的点，前后可能包含其他事件，均值变化不能证明因果。");
+				}
+				if (data.unknownCodeSamples) limits.add("存在缺失代码，缺码点不计入事件期间，事件边界可能不完整。");
+			} else {
+				title = "同步采样相关性与离群点";
+				const pairs = list(data.pairs);
+				const metrics = list(data.metrics);
+				const flagged = metrics
+					.filter((m) => m.first)
+					.sort(
+						(a, b) =>
+							number(Date.parse(String(object(a.first).at))) - number(Date.parse(String(object(b.first).at))),
+					);
+				if (flagged.length) {
+					const at = object(flagged[0].first).at;
+					const first = flagged.filter((m) => object(m.first).at === at).map(label);
+					body = `在可判断的指标中，最早出现离群点的是${first.join("、")}（北京时间 ${time(at)}）。该时间只表示窗口内首次观察到偏离。\n\n`;
+				} else
+					body = metrics.every((m) => m.outliers === null)
+						? "样本不足或波动过小，无法判断离群点。\n\n"
+						: "可判断的指标中未检出离群点。\n\n";
+				if (pairs.length === 1 && pairs[0].pearson !== null) {
+					const pair = pairs[0];
+					const r = number(pair.pearson);
+					body += `${label({ metric: pair.x })}与${label({ metric: pair.y })}的同步采样${r > 0 ? "呈正相关" : r < 0 ? "呈负相关" : "线性相关系数为零"}。\n\n`;
+				}
+				if (pairs.length)
+					body +=
+						"| 指标组合 | 有效配对数 | Pearson 相关系数 |\n|---|---:|---:|\n" +
+						pairs
+							.map(
+								(p) =>
+									`| ${label({ metric: p.x })} 与 ${label({ metric: p.y })} | ${format(p.count)} | ${p.pearson === null ? "无法计算" : format(p.pearson)} |`,
+							)
+							.join("\n") +
+						"\n\n";
+				body +=
+					"| 指标 | 有效点数 | 离群点数 | 首个离群点（北京时间） |\n|---|---:|---:|---|\n" +
+					metrics
+						.map(
+							(m) =>
+								`| ${label(m)} | ${format(m.count)} | ${m.outliers === null ? "无法判断" : format(m.outliers)} | ${m.first ? `${time(object(m.first).at)} ${formatWithUnit(m, number(object(m.first).value))}` : "—"} |`,
+						)
+						.join("\n");
+				limits.add(text(data.notice));
+			}
 		} else if (claim.kind === "alert_history") {
 			if (record.tool !== "get_alert_history") throw new ToolInputError("告警历史只能引用后台告警记录。");
 			const filter = object(record.input);
@@ -489,7 +617,14 @@ export function renderAnalysis(value: unknown, records: EvidenceRecord[]): strin
 				.filter(Boolean)
 				.join(" ");
 			limits.add(manualLimit);
-			if (items.some((item) => item.applicability === "reference_only"))
+			if (
+				items.some(
+					(item) =>
+						item.applicability === "reference_only" &&
+						item.sourceId !== g120SourceId &&
+						item.source_id !== g120SourceId,
+				)
+			)
 				limits.add("参考手册与查询型号不属于同一设备系列，现场适用性未确认。");
 			title = "手册依据";
 		} else if (claim.kind === "continuity") {

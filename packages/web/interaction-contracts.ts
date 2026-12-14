@@ -10,6 +10,8 @@ export const toolLabels: Record<string, string> = {
 	summarize_metrics: "统计指标",
 	compare_metric_windows: "比较时间窗口",
 	analyze_threshold_events: "分析连续超限",
+	align_event_metrics: "对齐事件前后指标",
+	analyze_metric_relationships: "分析指标相关性与离群点",
 	get_code_events: "统计故障与报警",
 	assess_device_state: "评估设备状态",
 	lookup_fault_code: "查阅故障码手册",

@@ -22,12 +22,12 @@ function finite(value: number): number | null {
 	return Number.isFinite(value) ? value : null;
 }
 
-function metricValue(record: DashboardRecord, metric: NumericField): number | null {
+export function metricValue(record: DashboardRecord, metric: NumericField): number | null {
 	const value = record.values[metric];
 	return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function prepare(window: AnalysisWindow, metrics: NumericField[] = []) {
+export function prepare(window: AnalysisWindow, metrics: NumericField[] = []) {
 	validateRange(window);
 	if (
 		!dashboardTables.includes(window.table) ||
@@ -54,7 +54,7 @@ function prepare(window: AnalysisWindow, metrics: NumericField[] = []) {
 	return { rows, counts, invalidTimeRecords, outsideRangeRecords };
 }
 
-function scope(window: AnalysisWindow) {
+export function scope(window: AnalysisWindow) {
 	const times = window.records
 		.flatMap((record) =>
 			record.acquiredAt && Number.isFinite(Date.parse(record.acquiredAt)) ? [record.acquiredAt] : [],
@@ -159,7 +159,11 @@ export function checkDataQuality(window: AnalysisWindow, metrics: NumericField[]
 	};
 }
 
-function statistics(rows: ReturnType<typeof prepare>["rows"], counts: Map<number, number>, metric: NumericField) {
+export function statistics(
+	rows: ReturnType<typeof prepare>["rows"],
+	counts: Map<number, number>,
+	metric: NumericField,
+) {
 	let count = 0,
 		missing = 0,
 		zeros = 0,

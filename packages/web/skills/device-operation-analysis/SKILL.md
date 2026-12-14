@@ -11,6 +11,8 @@ metadata:
 
 结合当前问题、已选设备和有效上下文，确定对象、指标、时段及用户想解决的问题。简单读数直接处理；复杂任务在内部明确预期交付，不向用户展示思考过程或固定问卷。基础数据规则和工具参数沿用系统提示词与工具定义。
 
+- 比较最近一次报警或故障前后用 align_event_metrics，按提问指定 field 和原码，交付 event_alignment。相关性、离群点用 analyze_metric_relationships，交付 metric_relationships。两者最多2万行。不能将相关写成原因、离群写成故障，也不要把无结果写成正常。
+- 查 G120 手册时在 search_fault_knowledge 的 q 保留 G120 与控制单元，或用 lookup_fault_code 传实际型号和版本。r0052.x 为状态字位号，不能直接套用到数据库 status。型号或版本不明时只作参考。
 取得工业数据后通过 `submit_analysis` 交付。用结论类型选择本轮证据：指标范围用metric_summary，汇总趋势用trend，条件点数用condition_count，代码事件用events，本页规律用event_pattern并传原码，阈值用threshold，连续性用continuity，窗口比较用comparison，状态用state，近期或原始记录预览用reading；手册解释用manual。数值和正文由程序生成，不填写自由结论。默认brief；明确要报告再用report。没有比较口径及计算结果的“最平稳”、没有基线的“偏小”、未对齐的报警影响，均不能通过交付校验。图表先完成再交付，失败最多修正一次。
 
 | 用户意图 | 所需结果 | 执行分支 |

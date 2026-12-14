@@ -7,6 +7,10 @@ export async function loadEvidence(requestId: string, signal?: AbortSignal): Pro
 	if (!response.ok) throw new Error("查询证据未保存、已归档或暂不可读取。旧会话不会自动补查数据。");
 	return validateEvidenceBundle(await response.json(), requestId);
 }
+interface Phase {
+	mean: number | null;
+	count: number;
+}
 export interface EvidenceSection {
 	id: string;
 	title: string;
@@ -62,7 +66,58 @@ export function evidenceSections(record: EvidenceRecord): EvidenceSection[] {
 				fact("来源采样", `${data.sourceRecords.toLocaleString("zh-CN")} 条`);
 			if (typeof data.displayed === "number") fact("图表数据", `${data.displayed.toLocaleString("zh-CN")} 行`);
 		}
-		if (Array.isArray(data.metrics))
+		if (depth === 0 && (record.tool === "align_event_metrics" || record.tool === "analyze_metric_relationships")) {
+			if (typeof data.notice === "string") section.notes.push(data.notice);
+			if (record.tool === "align_event_metrics" && data.event) {
+				const event = data.event as { code: string; startedAt: string; endedAt: string | null };
+				const local = (at: string) =>
+					new Date(at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+				fact(
+					"事件 · 北京时间",
+					event.code +
+						" · " +
+						local(event.startedAt) +
+						" ～ " +
+						(event.endedAt ? local(event.endedAt) : "未见结束"),
+				);
+				if (data.clipped) section.warnings.push("对比时段受查询窗口限制。");
+				if (data.unknownCodeSamples) section.warnings.push("存在缺失代码，事件边界可能不完整。");
+				for (const m of data.metrics as {
+					metric: keyof typeof fieldLabels;
+					unit?: string;
+					before: Phase;
+					during: Phase;
+					after: Phase;
+				}[]) {
+					const mean = (part: Phase) =>
+						part.mean === null
+							? "无有效值"
+							: `${chartValue(part.mean) + (m.unit ?? "单位未确认")}（${part.count}点）`;
+					fact(
+						`${fieldLabels[m.metric]}均值`,
+						`前${data.contextSeconds}秒 ${mean(m.before)}，期间 ${mean(m.during)}，后${data.contextSeconds}秒 ${event.endedAt ? mean(m.after) : "未见结束"}`,
+					);
+				}
+			}
+			if (record.tool === "analyze_metric_relationships") {
+				for (const pair of data.pairs as {
+					x: keyof typeof fieldLabels;
+					y: keyof typeof fieldLabels;
+					pearson: number | null;
+					count: number;
+				}[])
+					fact(
+						`${fieldLabels[pair.x]} 与 ${fieldLabels[pair.y]}`,
+						`配对 ${pair.count} 点，相关系数 ${pair.pearson === null ? "无法计算" : chartValue(pair.pearson)}`,
+					);
+				for (const m of data.metrics as {
+					metric: keyof typeof fieldLabels;
+					count: number;
+					outliers: number | null;
+				}[])
+					fact(fieldLabels[m.metric], `有效 ${m.count} 点，离群点数 ${m.outliers ?? "无法判断"}`);
+			}
+		} else if (Array.isArray(data.metrics))
 			for (const value of data.metrics) {
 				if (!value || typeof value !== "object") continue;
 				const entry = value as Record<string, unknown>;

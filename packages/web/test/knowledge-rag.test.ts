@@ -120,8 +120,12 @@ test("knowledge search uses cloud vectors while retaining exact fault-code match
 	}
 });
 
-test("G120 queries fall back to the S120 manual as a labeled reference", async () => {
-	const result = await searchFaultKnowledge({ q: "G120 电机堵转 F07900", limit: 3 });
+test("G120 uses its own summaries and labels cross-family fallback for uncovered codes", async () => {
+	const match = await searchFaultKnowledge({ q: "G120 电机堵转 F07900", limit: 3 });
+	assert.equal(match.results[0]?.source_id, "g120-cu240-fw47");
+	assert.equal(match.results[0]?.page, 743);
+	assert.equal(match.retrieval_log.family_fallback, undefined);
+	const result = await searchFaultKnowledge({ q: "G120 F30017", limit: 3 });
 	assert.equal(result.results.length > 0, true);
 	assert.equal((result as { reference_only?: boolean }).reference_only, true);
 	assert.equal(result.retrieval_log.family_fallback, true);

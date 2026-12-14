@@ -1,7 +1,7 @@
 import { parseCollectionTime } from "./dashboard-data.ts";
 import type { CodeEvent, CodeField, CodeHistory, DashboardTable } from "./dashboard-types.ts";
 
-export interface CodeHistoryOptions { table: DashboardTable; page: number; from?: string; to?: string }
+export interface CodeHistoryOptions { table: DashboardTable; page: number; from?: string; to?: string; includeEvent?: (event: CodeEvent) => boolean }
 const fields: CodeField[] = ["fault_code", "alarm_code"];
 
 // 按采集时间、id升序接收整个来源的历史；只保存当前事件及本页结果。
@@ -12,6 +12,7 @@ export function createCodeHistory(options: CodeHistoryOptions) {
 	const codes = new Map<string, CodeHistory["codes"][number]>();
 	const retain = options.page * result.pageSize;
 	const collect = (event: CodeEvent) => {
+		if (options.includeEvent && !options.includeEvent(event)) return;
 		// 取事件与查询区间的交集，保留完整事件时间。
 		if ((options.to && event.startedAt > options.to) || (options.from && event.endedAt && event.endedAt < options.from)) return;
 		result.total++;

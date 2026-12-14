@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { g120Records, g120Model, g120SourceId, g120Revision, g120Reference, g120ManualUrl } from "./knowledge/g120.ts";
 import { faultKnowledgeContext } from "./knowledge-context.ts";
 import { ToolInputError } from "./tools/contracts.ts";
 import {
@@ -379,7 +380,7 @@ function collapseParallelChapters<T extends RankedKnowledgeHit>(ranked: readonly
 
 export async function searchFaultKnowledge(options: SearchOptions = {}) {
 	const query = options.q?.trim() ?? "";
-	const requestedCode = options.code?.trim() || inferFaultCode(query);
+	const requestedCode = options.code?.trim() || inferFaultCode(query) || query.match(/\br0052\.\d{1,2}(?!\d)/i)?.[0] || "";
 	const requestedId = options.id?.trim() ?? "";
 	const source = options.source?.trim() ?? "";
 	const kind = options.kind?.trim() ?? "";
@@ -388,8 +389,14 @@ export async function searchFaultKnowledge(options: SearchOptions = {}) {
 	const queryTokens = tokens(query);
 	const terms = queryTerms(query);
 	const records = await getFaultKnowledgeIndex();
+	const g120 = g120Model.test(query) || source === g120SourceId || requestedId.startsWith(`${g120SourceId}-`);
+	if (g120) {
+		terms.preferredSources.add(g120SourceId);
+		if (!terms.conflicts.includes("s120-fault-manual")) terms.conflicts.push("s120-fault-manual");
+	}
+	const searchable = g120 ? [...records, ...g120Records] : records;
 	const kinds = [...new Set(records.map((item) => item.kind))];
-	const sources = [...new Set(records.map((item) => item.source_id))];
+	const sources = [g120SourceId, ...new Set(records.map((item) => item.source_id))];
 	if (kind && !kinds.includes(kind))
 		throw new ToolInputError(`kind是资料类型，不是故障或报警类型；允许值：${kinds.join("、")}。请纠正参数后重试，本次未执行检索。`);
 	if (source && !sources.includes(source))
@@ -435,16 +442,15 @@ export async function searchFaultKnowledge(options: SearchOptions = {}) {
 		(!requestedCode || item.codes.some((code) => normalize(code) === normalize(requestedCode)));
 	const familyMatch = (item: FaultKnowledgeRecord) => !terms.conflicts.includes(item.source_id);
 	// 查询点名某驱动系列（如 G120）且语料中存在该系列的可用条目时，冲突来源不进入候选。
-	// 若该系列在语料中没有任何条目（当前没有 G120 手册），则回退到冲突来源并标注 reference_only，
-	// 避免最常用的 G120 故障码查询直接得到空结果。
-	const compatible = records.filter((item) => baseMatch(item) && familyMatch(item));
+	// 未收录的代码只能跨系列参考。补充条目做关键词检索，不改变基础向量索引。
+	const compatible = searchable.filter((item) => baseMatch(item) && familyMatch(item));
 	const conflicting = terms.conflicts.length
 		? records.filter((item) => baseMatch(item) && !familyMatch(item))
 		: [];
 	const referenceOnly = Boolean(terms.conflicts.length) && !source && compatible.length === 0 && conflicting.length > 0;
 	const selected = referenceOnly ? conflicting : compatible;
 	const candidates = selected.flatMap((item) => {
-		const context = faultKnowledgeContext(records, item, requestedCode);
+		const context = item.source_id === g120SourceId ? item : faultKnowledgeContext(records, item, requestedCode);
 		return context ? [{ item, context }] : [];
 	});
 	const sorted = candidates
@@ -480,7 +486,7 @@ export async function searchFaultKnowledge(options: SearchOptions = {}) {
 		fallback: retrievalNotice ?? null,
 	};
 	const referenceNotice = referenceOnly
-		? "查询点名的设备系列在随附资料中没有对应手册；以下条目来自其它系列，仅作参考，现场适用性未确认。"
+		? "查询系列的随附资料未覆盖该条目；以下条目来自其它系列，仅作参考，现场适用性未确认。"
 		: null;
 	const response = {
 		query,
@@ -500,6 +506,9 @@ export async function searchFaultKnowledge(options: SearchOptions = {}) {
 			const sourceUrl = `/api/knowledge/context?id=${encodeURIComponent(item.id)}${requestedCode ? `&code=${encodeURIComponent(requestedCode)}` : ""}`;
 			return {
 				...context,
+				...(item.source_id === g120SourceId
+					? { applicability: "reference_only" as const, applicability_notice: g120Reference, manual_url: g120ManualUrl }
+					: {}),
 				...(referenceOnly ? { applicability: "reference_only" as const, applicability_notice: referenceNotice } : {}),
 				citation_id: citationId,
 				rank: index + 1,
@@ -589,7 +598,8 @@ export interface BundledFaultLookupInput {
  */
 export async function lookupBundledFaultCode(input: BundledFaultLookupInput) {
 	const code = input.code.trim().toUpperCase();
-	const prefix = input.kind === "fault" ? "F" : input.kind === "alarm" ? "A" : "";
+	const isG120 = g120Model.test(input.model);
+	const prefix = input.kind === "fault" ? "F" : input.kind === "alarm" ? "A" : input.kind === "status" && isG120 ? "R0052." : "";
 	if (!prefix) {
 		return {
 			configured: true,
@@ -601,7 +611,7 @@ export async function lookupBundledFaultCode(input: BundledFaultLookupInput) {
 			sourceKind: "bundled" as const,
 			searchedSource: null,
 			applicability_notice: null as string | null,
-			notice: "随附手册只提供故障码和报警码定义，不提供状态字或控制字编码。",
+			notice: "该型号或代码类型暂无随附定义。G120 状态字仅收录 r0052.0 至 r0052.15。",
 		};
 	}
 	if (!code.startsWith(prefix)) {
@@ -615,10 +625,10 @@ export async function lookupBundledFaultCode(input: BundledFaultLookupInput) {
 			sourceKind: "bundled" as const,
 			searchedSource: null,
 			applicability_notice: null as string | null,
-			notice: `代码类型与${input.kind === "fault" ? "故障" : "报警"}不一致，未在随附手册中匹配。`,
+			notice: "代码前缀与所选类型不一致，未在随附手册中匹配。",
 		};
 	}
-	const sourceId = bundledSourceFor(input.manufacturer, input.model, input.version);
+	const sourceId = isG120 ? g120SourceId : bundledSourceFor(input.manufacturer, input.model, input.version);
 	let search = await searchFaultKnowledge({ code, source: sourceId, limit: 10 });
 	let referenceOnly = false;
 	if (!search.results.length && sourceId) {
@@ -628,8 +638,14 @@ export async function lookupBundledFaultCode(input: BundledFaultLookupInput) {
 	if (!sourceId && search.results.length > 0 && /^(g120|g130|g150|s120|s150)$/i.test(compactIdentity(input.model))) {
 		referenceOnly = true;
 	}
-	const notice = referenceOnly
-		? "查询型号没有对应的随附手册；以下释义来自其它系列手册，只能作为参考，现场适用性未确认。"
+	const sameFamily = isG120 && search.results[0]?.source_id === g120SourceId;
+	const exact = sameFamily &&
+		/^(西门子|siemens)$/i.test(input.manufacturer.trim()) &&
+		/^(?:SINAMICS\s*)?(?:G120\s*)?CU240[BE]-?2$/i.test(input.model.trim()) &&
+		/^(?:FW|V|固件)?\s*4\.7$/i.test(input.version.trim());
+	if (sameFamily && !exact) referenceOnly = true;
+	const notice = sameFamily && !exact ? g120Reference : referenceOnly
+		? "查询型号对应的随附资料未覆盖该条目；以下释义来自其它系列手册，只能作为参考，现场适用性未确认。"
 		: null;
 	const matches: BundledFaultMatch[] = search.results.map((item) => ({
 		id: item.id,
@@ -638,7 +654,7 @@ export async function lookupBundledFaultCode(input: BundledFaultLookupInput) {
 		title: item.title,
 		meaning: item.title,
 		text: item.text,
-		source: { title: item.source_file, locator: item.locator, revision: "" },
+		source: { title: item.source_file, locator: item.locator, revision: sameFamily ? g120Revision : "" },
 		context_complete: (item as { context_complete?: boolean }).context_complete,
 		sourceId: item.source_id,
 		applicability: referenceOnly ? ("reference_only" as const) : ("series_reference" as const),
@@ -660,7 +676,7 @@ export async function lookupBundledFaultCode(input: BundledFaultLookupInput) {
 }
 
 export async function listFaultKnowledgeSources(): Promise<{ sources: FaultKnowledgeSource[]; records: number }> {
-	const records = await getFaultKnowledgeIndex();
+	const records = [...(await getFaultKnowledgeIndex()), ...g120Records];
 	const sourceMap = new Map<string, FaultKnowledgeSource>();
 	for (const item of records) {
 		const existing = sourceMap.get(item.source_id);
@@ -670,7 +686,7 @@ export async function listFaultKnowledgeSources(): Promise<{ sources: FaultKnowl
 		}
 		sourceMap.set(item.source_id, {
 			sourceId: item.source_id,
-			title: item.title,
+			title: item.source_id === g120SourceId ? item.source_file : item.title,
 			kind: item.kind,
 			file: item.source_file,
 			trust: item.trust,
@@ -696,6 +712,7 @@ export async function getFaultKnowledgeHealth() {
 		return {
 			ok: true,
 			records,
+			keywordSupplementRecords: g120Records.length,
 			index: knowledgePath,
 			retrieval: vectorReady ? "hybrid" : "keyword",
 			embedding: { configured: Boolean(embedding), model: embedding?.model ?? null },
