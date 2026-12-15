@@ -12,8 +12,8 @@ snapshot=$(mktemp -d "$RUNNER_TEMP/catalog.XXXXXXXX")
 tar -xzf "$archive" -C "$snapshot" --strip-components=4 package/dist/providers/data
 
 # The fork adopted newer provider metadata without changing its SDK version.
-# These public fixtures come from pi-ai 1.4.0 except kimi-coding, generated
-# with this checkout's Anthropic adapter (1.4.0 switched protocols).
+# Public fixtures use pi-ai 1.4.0 except kimi-coding and Xiaomi, generated
+# by this checkout for its Anthropic adapter and MiMo reasoning protocol.
 # Replace entire providers so that retired IDs do not leak into the tests.
 jq -s --slurpfile providers ../../.github/fixtures/ci-providers.json \
   'map([.[][]]) | map({key: .[0].provider, value: .}) | from_entries + $providers[0]' \

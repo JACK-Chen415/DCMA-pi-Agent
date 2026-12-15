@@ -2440,20 +2440,10 @@
 			"baseUrl": "https://token-plan-ams.xiaomimimo.com/v1",
 			"compat": {
 				"supportsStrictMode": true,
-				"supportsReasoningEffort": false,
 				"requiresReasoningContentOnAssistantMessages": true,
 				"thinkingFormat": "deepseek"
 			},
 			"reasoning": true,
-			"thinkingLevelMap": {
-				"off": "off",
-				"minimal": null,
-				"low": null,
-				"medium": null,
-				"high": "high",
-				"xhigh": null,
-				"max": null
-			},
 			"input": [
 				"text",
 				"image"
@@ -2486,20 +2476,46 @@
 			"baseUrl": "https://token-plan-ams.xiaomimimo.com/v1",
 			"compat": {
 				"supportsStrictMode": true,
-				"supportsReasoningEffort": false,
 				"requiresReasoningContentOnAssistantMessages": true,
 				"thinkingFormat": "deepseek"
 			},
 			"reasoning": true,
-			"thinkingLevelMap": {
-				"off": "off",
-				"minimal": null,
-				"low": null,
-				"medium": null,
-				"high": "high",
-				"xhigh": null,
-				"max": null
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 0,
+				"output": 0,
+				"cacheRead": 0,
+				"cacheWrite": 0
 			},
+			"contextWindow": 1048576,
+			"maxTokens": 131072,
+			"inputLimits": {
+				"images": {
+					"resize": {
+						"maxWidth": 2000,
+						"maxHeight": 2000,
+						"maxBytes": 4718592,
+						"jpegQuality": 80
+					}
+				}
+			},
+			"type": "chat"
+		},
+		{
+			"id": "mimo-v2.6-pro-ultraspeed",
+			"name": "MiMo-V2.6-Pro-UltraSpeed",
+			"api": "openai-completions",
+			"provider": "xiaomi-token-plan-ams",
+			"baseUrl": "https://token-plan-ams.xiaomimimo.com/v1",
+			"compat": {
+				"supportsStrictMode": true,
+				"requiresReasoningContentOnAssistantMessages": true,
+				"thinkingFormat": "deepseek"
+			},
+			"reasoning": true,
 			"input": [
 				"text",
 				"image"
@@ -2534,20 +2550,10 @@
 			"baseUrl": "https://token-plan-cn.xiaomimimo.com/v1",
 			"compat": {
 				"supportsStrictMode": true,
-				"supportsReasoningEffort": false,
 				"requiresReasoningContentOnAssistantMessages": true,
 				"thinkingFormat": "deepseek"
 			},
 			"reasoning": true,
-			"thinkingLevelMap": {
-				"off": "off",
-				"minimal": null,
-				"low": null,
-				"medium": null,
-				"high": "high",
-				"xhigh": null,
-				"max": null
-			},
 			"input": [
 				"text",
 				"image"
@@ -2580,20 +2586,46 @@
 			"baseUrl": "https://token-plan-cn.xiaomimimo.com/v1",
 			"compat": {
 				"supportsStrictMode": true,
-				"supportsReasoningEffort": false,
 				"requiresReasoningContentOnAssistantMessages": true,
 				"thinkingFormat": "deepseek"
 			},
 			"reasoning": true,
-			"thinkingLevelMap": {
-				"off": "off",
-				"minimal": null,
-				"low": null,
-				"medium": null,
-				"high": "high",
-				"xhigh": null,
-				"max": null
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 0,
+				"output": 0,
+				"cacheRead": 0,
+				"cacheWrite": 0
 			},
+			"contextWindow": 1048576,
+			"maxTokens": 131072,
+			"inputLimits": {
+				"images": {
+					"resize": {
+						"maxWidth": 2000,
+						"maxHeight": 2000,
+						"maxBytes": 4718592,
+						"jpegQuality": 80
+					}
+				}
+			},
+			"type": "chat"
+		},
+		{
+			"id": "mimo-v2.6-pro-ultraspeed",
+			"name": "MiMo-V2.6-Pro-UltraSpeed",
+			"api": "openai-completions",
+			"provider": "xiaomi-token-plan-cn",
+			"baseUrl": "https://token-plan-cn.xiaomimimo.com/v1",
+			"compat": {
+				"supportsStrictMode": true,
+				"requiresReasoningContentOnAssistantMessages": true,
+				"thinkingFormat": "deepseek"
+			},
+			"reasoning": true,
 			"input": [
 				"text",
 				"image"
@@ -2628,20 +2660,10 @@
 			"baseUrl": "https://token-plan-sgp.xiaomimimo.com/v1",
 			"compat": {
 				"supportsStrictMode": true,
-				"supportsReasoningEffort": false,
 				"requiresReasoningContentOnAssistantMessages": true,
 				"thinkingFormat": "deepseek"
 			},
 			"reasoning": true,
-			"thinkingLevelMap": {
-				"off": "off",
-				"minimal": null,
-				"low": null,
-				"medium": null,
-				"high": "high",
-				"xhigh": null,
-				"max": null
-			},
 			"input": [
 				"text",
 				"image"
@@ -2674,20 +2696,46 @@
 			"baseUrl": "https://token-plan-sgp.xiaomimimo.com/v1",
 			"compat": {
 				"supportsStrictMode": true,
-				"supportsReasoningEffort": false,
 				"requiresReasoningContentOnAssistantMessages": true,
 				"thinkingFormat": "deepseek"
 			},
 			"reasoning": true,
-			"thinkingLevelMap": {
-				"off": "off",
-				"minimal": null,
-				"low": null,
-				"medium": null,
-				"high": "high",
-				"xhigh": null,
-				"max": null
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 0,
+				"output": 0,
+				"cacheRead": 0,
+				"cacheWrite": 0
 			},
+			"contextWindow": 1048576,
+			"maxTokens": 131072,
+			"inputLimits": {
+				"images": {
+					"resize": {
+						"maxWidth": 2000,
+						"maxHeight": 2000,
+						"maxBytes": 4718592,
+						"jpegQuality": 80
+					}
+				}
+			},
+			"type": "chat"
+		},
+		{
+			"id": "mimo-v2.6-pro-ultraspeed",
+			"name": "MiMo-V2.6-Pro-UltraSpeed",
+			"api": "openai-completions",
+			"provider": "xiaomi-token-plan-sgp",
+			"baseUrl": "https://token-plan-sgp.xiaomimimo.com/v1",
+			"compat": {
+				"supportsStrictMode": true,
+				"requiresReasoningContentOnAssistantMessages": true,
+				"thinkingFormat": "deepseek"
+			},
+			"reasoning": true,
 			"input": [
 				"text",
 				"image"
@@ -2722,20 +2770,10 @@
 			"baseUrl": "https://api.xiaomimimo.com/v1",
 			"compat": {
 				"supportsStrictMode": true,
-				"supportsReasoningEffort": false,
 				"requiresReasoningContentOnAssistantMessages": true,
 				"thinkingFormat": "deepseek"
 			},
 			"reasoning": true,
-			"thinkingLevelMap": {
-				"off": "off",
-				"minimal": null,
-				"low": null,
-				"medium": null,
-				"high": "high",
-				"xhigh": null,
-				"max": null
-			},
 			"input": [
 				"text",
 				"image"
@@ -2768,20 +2806,10 @@
 			"baseUrl": "https://api.xiaomimimo.com/v1",
 			"compat": {
 				"supportsStrictMode": true,
-				"supportsReasoningEffort": false,
 				"requiresReasoningContentOnAssistantMessages": true,
 				"thinkingFormat": "deepseek"
 			},
 			"reasoning": true,
-			"thinkingLevelMap": {
-				"off": "off",
-				"minimal": null,
-				"low": null,
-				"medium": null,
-				"high": "high",
-				"xhigh": null,
-				"max": null
-			},
 			"input": [
 				"text",
 				"image"
@@ -2814,20 +2842,10 @@
 			"baseUrl": "https://api.xiaomimimo.com/v1",
 			"compat": {
 				"supportsStrictMode": true,
-				"supportsReasoningEffort": false,
 				"requiresReasoningContentOnAssistantMessages": true,
 				"thinkingFormat": "deepseek"
 			},
 			"reasoning": true,
-			"thinkingLevelMap": {
-				"off": "off",
-				"minimal": null,
-				"low": null,
-				"medium": null,
-				"high": "high",
-				"xhigh": null,
-				"max": null
-			},
 			"input": [
 				"text",
 				"image"
