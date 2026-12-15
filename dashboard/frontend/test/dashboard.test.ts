@@ -59,7 +59,7 @@ test("展板时间统一显示到秒，不四舍五入且保留北京时间和�
 });
 
 test("参考单位只作标注，故障报警零值仅显示0，其他代码和缺失保留", () => {
-	assert.equal(displayFieldLabel("speed_actual"), "实际转速（rpm）");
+	assert.equal(displayFieldLabel("speed_actual"), "实际转速（r/min）");
 	assert.equal(displayFieldLabel("torque_actual"), "实际转矩（N·m）");
 	assert.equal(displayFieldLabel("inverter_load_rate"), "变频器负荷率（%）");
 	assert.equal(fieldUnits.pulse_frequency, "kHz");

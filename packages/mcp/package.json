@@ -51,11 +51,11 @@
 		"node": ">=22.19.0"
 	},
 	"dependencies": {
-		"cross-spawn": "7.0.6"
+		"cross-spawn": "7.1.2"
 	},
 	"devDependencies": {
 		"@types/cross-spawn": "6.0.6",
-		"shx": "0.3.4",
-		"vitest": "4.1.11"
+		"shx": "0.4.0",
+		"vitest": "4.1.12"
 	}
 }

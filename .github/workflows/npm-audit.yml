@@ -2,7 +2,7 @@ name: npm audit
 
 on:
   schedule:
-    - cron: '37 7 * * *'
+    - cron: '37 7 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -26,6 +26,10 @@ jobs:
 
       - name: Audit production vulnerabilities
         run: node scripts/npm-audit.mjs
+
+      - name: Audit dashboard dependencies
+        working-directory: dashboard
+        run: npm audit --audit-level=moderate
 
       - name: Verify registry signatures
         run: npm audit signatures --omit=dev
