@@ -8,4 +8,14 @@ archive=$(npm pack "@earendil-works/pi-ai@$version" --ignore-scripts --silent --
 archive="$RUNNER_TEMP/$archive"
 expected='1T7LAkc/5Bvc0v6w4vAGVdCrli0o/E0pEmYKTnixu95vSFArBjvbhS/G4ZwI0RUePgf0Imcu0VyqlM4EcXxqfw=='
 test "$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)" = "$expected"
-tar -xzf "$archive" -C src/providers --strip-components=3 package/dist/providers/data
+snapshot=$(mktemp -d "$RUNNER_TEMP/catalog.XXXXXXXX")
+tar -xzf "$archive" -C "$snapshot" --strip-components=4 package/dist/providers/data
+
+# The fork adopted newer provider metadata without changing its SDK version.
+# These public fixtures come from pi-ai 1.4.0 except kimi-coding, generated
+# with this checkout's Anthropic adapter (1.4.0 switched protocols).
+# Replace entire providers so that retired IDs do not leak into the tests.
+jq -s --slurpfile providers ../../.github/fixtures/ci-providers.json \
+  'map([.[][]]) | map({key: .[0].provider, value: .}) | from_entries + $providers[0]' \
+  "$snapshot"/*.json > "$RUNNER_TEMP/models.all.json"
+node scripts/hydrate-model-catalog.ts "$RUNNER_TEMP/models.all.json"

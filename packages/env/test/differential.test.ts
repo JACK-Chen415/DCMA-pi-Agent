@@ -348,7 +348,10 @@ describe("RemoteExecutionEnv against NodeExecutionEnv", () => {
 			[createReadTool(), { path: "bom.txt" }],
 			[createReadTool(), { path: "bad.txt" }],
 			[createReadTool(), { path: "missing.txt" }],
-			[createBashTool(), { command: "cat text.txt; echo err >&2; exit 0" }],
+			// Independent pipes can arrive in either order. Compare each stream and a merged stream.
+			[createBashTool(), { command: "cat text.txt" }],
+			[createBashTool(), { command: "echo err >&2; exit 0" }],
+			[createBashTool(), { command: "exec 2>&1; cat text.txt; echo err >&2; exit 0" }],
 			[createBashTool(), { command: "exit 3" }],
 			[createBashTool(), { command: "printf 'a\\nb'; ls" }],
 		];
